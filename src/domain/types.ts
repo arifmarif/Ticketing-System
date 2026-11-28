@@ -3,13 +3,16 @@ import type { DbClient } from "../db/client";
 /**
  * Activity event types written to the Aktivitas table.
  * Minimal initial set for Task 2; full coverage lands in Task 8.
+ * `design_revision` links a design submission/revision to its design draft version
+ * (design doc §10.4 / AC-022…AC-025).
  */
 export type ActivityType =
   | "ticket_created"
   | "status_change"
   | "assignment"
   | "resolution"
-  | "cancelled";
+  | "cancelled"
+  | "design_revision";
 
 /**
  * Field-level change values (before/after) stored as JSONB.

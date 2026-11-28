@@ -23,9 +23,11 @@ export interface CreateTicketInput extends TicketInput {
  *   design deadline (validated in `validateTicketInput`);
  * - the requested design deadline is stored as pending approval (AC-025): it is never
  *   treated as an approval and never drives priority — the ticket keeps status `Baru`
- *   and the default "Belum ditentukan" priority until triage assigns a final priority;
+ *   and the triage default priority ("Belum ditentukan") until triage assigns the final
+ *   design priority after approval;
  * - design drafts are created as new versions and never overwrite prior drafts (AC-023);
- * - design revision inputs are persisted on the created design version (AC-024).
+ * - design revision inputs are persisted on the created design version and the revision
+ *   is recorded against that design version (AC-024).
  */
 export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
   const validation = validateTicketInput(input);
@@ -45,11 +47,28 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
     const description = (input.description ?? "").trim();
     const category = input.category ?? "";
     const urgency = input.urgency ?? "";
-    const priority = input.priority ?? DEFAULT_TICKET_PRIORITY;
     const design = isDesignCategory(category);
     const designBriefStatus: DesignBriefStatus | null = design
       ? input.designBriefStatus ?? "Lengkap"
       : null;
+
+    // AC-025: a requested design deadline is not an approval and never auto-prioritizes;
+    // design submissions therefore keep the triage default priority ("Belum ditentukan")
+    // until triage assigns the final design priority after approval. Requester-supplied
+    // design priority is never persisted without design consideration.
+    const priority = design
+      ? DEFAULT_TICKET_PRIORITY
+      : (input.priority ?? DEFAULT_TICKET_PRIORITY);
+
+    // AC-023: a new design draft is a new version and never overwrites a prior draft.
+    // AC-024: a design revision is persisted as the next design version and stays linked
+    // to the design draft version it revises.
+    const designDraftVersion = design
+      ? input.designDraftVersion
+        ? input.designDraftVersion + 1
+        : 1
+      : null;
+    const designRevisionFrom = design ? (input.designDraftVersion ?? null) : null;
 
     await tx.query(
       `INSERT INTO tiket (nomor_tiket, judul, deskripsi, kategori, status, dampak, urgensi_awal, urgensi_triage, prioritas, lokasi, penanggung_jawab, created_by, tenggat, design_output_type, design_purpose, design_size_format, design_final_text, design_materials, design_brief_status, design_draft_version)
@@ -74,17 +93,39 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
         input.designFinalText ?? null,
         input.designMaterials ?? null,
         designBriefStatus,
-        design ? 1 : null,
+        designDraftVersion,
       ],
     );
 
-    await recordActivity({
-      db: tx,
-      ticketId: nomorTiket,
-      actor: "sistem",
-      type: "ticket_created",
-      after: { nomorTiket, status: "Baru" },
-    });
+    if (design && designRevisionFrom !== null) {
+      // Design revision (AC-024): persist the revision inputs on the created design
+      // version and record the revision against that design version.
+      await recordActivity({
+        db: tx,
+        ticketId: nomorTiket,
+        actor: input.actor.id,
+        type: "design_revision",
+        before: { designDraftVersion: designRevisionFrom },
+        after: {
+          designDraftVersion,
+          designOutputType: input.designOutputType ?? null,
+          designPurpose: input.designPurpose ?? null,
+          designSizeFormat: input.designSizeFormat ?? null,
+          designFinalText: input.designFinalText ?? null,
+          designMaterials: input.designMaterials ?? null,
+          designBriefStatus,
+        },
+        reason: `Revisi desain dari versi ${designRevisionFrom} menjadi versi ${designDraftVersion}.`,
+      });
+    } else {
+      await recordActivity({
+        db: tx,
+        ticketId: nomorTiket,
+        actor: "sistem",
+        type: "ticket_created",
+        after: { nomorTiket, status: "Baru" },
+      });
+    }
 
     const now = new Date();
 
@@ -116,7 +157,7 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
       designFinalText: input.designFinalText ?? null,
       designMaterials: input.designMaterials ?? null,
       designBriefStatus,
-      designDraftVersion: design ? 1 : null,
+      designDraftVersion,
     };
 
     return ticket;

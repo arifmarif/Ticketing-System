@@ -144,6 +144,42 @@ describe("ticket validation", () => {
     expect(result.valid).toBe(true);
   });
 
+  it("rejects a design draft revision version that is not a positive integer", () => {
+    const result = validateTicketInput({
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designDraftVersion: 0,
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designBriefStatus: "Lengkap",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.designDraftVersion).toBeDefined();
+  });
+
+  it("accepts a design draft revision version of 1 with required design fields and mandatory design deadline", () => {
+    const result = validateTicketInput({
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designDraftVersion: 1,
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designBriefStatus: "Lengkap",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual({});
+  });
+
   it("rejects an unknown design brief status", () => {
     const result = validateTicketInput({
       title: "Desain banner",

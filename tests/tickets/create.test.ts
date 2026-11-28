@@ -153,6 +153,31 @@ describe("createTicket", () => {
     expect(query).toHaveBeenCalledWith(expect.stringContaining("design_brief_status"), expect.anything());
   });
 
+  it("does not persist a requester-supplied design priority without design consideration (AC-025)", async () => {
+    const { db } = stubDb();
+    const ticket = await createTicket({
+      db,
+      actor: requester,
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      priority: "Penting",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designMaterials: "Mockup final",
+      designBriefStatus: "Lengkap",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+
+    // AC-025: design priority is decided through the design approval flow, not from
+    // requester input; the design deadline is not an approval and never auto-prioritys.
+    expect(ticket.status).toBe("Baru");
+    expect(ticket.prioritas).toBe("Belum ditentukan");
+  });
+
   it("treats a requested design deadline as pending approval and never auto-assigns priority (AC-025)", async () => {
     const { db } = stubDb();
     const ticket = await createTicket({
@@ -199,5 +224,38 @@ describe("createTicket", () => {
     const ticketInsert = calls.find(([text]) => typeof text === "string" && text.includes("INSERT INTO tiket"));
     expect(ticketInsert).toBeDefined();
     expect(String(ticketInsert?.[0])).not.toContain("UPDATE");
+  });
+
+  it("persists design revision inputs on the next design draft version and links the revision (AC-024)", async () => {
+    const { db, query } = stubDb();
+    const ticket = await createTicket({
+      db,
+      actor: requester,
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designDraftVersion: 1,
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designMaterials: "Mockup final",
+      designBriefStatus: "Lengkap",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+
+    // AC-023: revising design draft version 1 creates design draft version 2 (no overwrite).
+    expect(ticket.designDraftVersion).toBe(2);
+
+    const calls = vi.mocked(query).mock.calls as unknown as Array<[string, unknown[]?]>;
+    const activityInsert = calls.find(
+      ([text]) => typeof text === "string" && text.includes("INSERT INTO aktivitas"),
+    );
+    expect(activityInsert).toBeDefined();
+    const activityValues = (activityInsert?.[1] ?? []) as unknown[];
+    expect(activityValues[2]).toBe("design_revision");
+    expect(activityValues[3]).toEqual({ designDraftVersion: 1 });
+    expect(activityValues[4]).toEqual(expect.objectContaining({ designDraftVersion: 2 }));
   });
 });

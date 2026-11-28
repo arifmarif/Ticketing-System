@@ -38,6 +38,12 @@ export interface TicketInput {
   designMaterials?: string | null;
   /** Design brief completeness flag (design doc §7.4 / PRD §10.4, AC-022). */
   designBriefStatus?: DesignBriefStatus | null;
+  /**
+   * Design draft version this design submission revises (design doc §10.4, AC-023/AC-024).
+   * Absent for a first design draft; a design revision references the draft version it
+   * revises and creates the next design draft version instead of overwriting it.
+   */
+  designDraftVersion?: number | null;
 }
 
 /**
@@ -129,6 +135,17 @@ export function validateTicketInput(input: TicketInput): ValidationResult {
       !DESIGN_BRIEF_STATUSES.includes(input.designBriefStatus)
     ) {
       errors.designBriefStatus = "Status kelengkapan brief desain tidak valid.";
+    }
+
+    // Design draft version linkage (PRD §10.4 / AC-023, AC-024): a revision must
+    // reference a positive design draft version; absent means the first design draft (version 1).
+    const designDraftVersion = input.designDraftVersion;
+    if (
+      designDraftVersion !== undefined &&
+      designDraftVersion !== null &&
+      (!Number.isInteger(designDraftVersion) || designDraftVersion < 1)
+    ) {
+      errors.designDraftVersion = "Nomor versi desain harus berupa bilangan bulat positif.";
     }
   }
 
