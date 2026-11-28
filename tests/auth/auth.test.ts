@@ -5,6 +5,7 @@ import type { NextFunction, Request, Response } from "express";
 
 const requester: AuthUser = { id: "user-requester-a", role: "requester", status: "active" };
 const itAgent: AuthUser = { id: "user-it-agent", role: "it_agent", status: "active" };
+const inactiveAgent: AuthUser = { id: "user-it-agent-inactive", role: "it_agent", status: "inactive" };
 
 describe("login", () => {
   it("returns the user when credentials verify", async () => {
@@ -80,5 +81,30 @@ describe("requireRole", () => {
     const next = vi.fn() as unknown as NextFunction;
     handler(req, res, next);
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it("denies an inactive user even when their role is allowed", () => {
+    const handler = requireRole("it_agent");
+    const req = { user: inactiveAgent } as unknown as Request;
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    const res = { status } as unknown as Response;
+    const next = vi.fn() as unknown as NextFunction;
+    handler(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(403);
+    expect(json).toHaveBeenCalled();
+  });
+
+  it("denies a missing user", () => {
+    const handler = requireRole("it_agent");
+    const req = {} as unknown as Request;
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    const res = { status } as unknown as Response;
+    const next = vi.fn() as unknown as NextFunction;
+    handler(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(403);
   });
 });

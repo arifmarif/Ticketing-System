@@ -36,12 +36,17 @@ export function logout(user: AuthUser): void {
 
 /**
  * Express middleware factory: allows the request through when the authenticated
- * user holds one of the required roles; otherwise responds 403.
+ * user holds one of the required roles AND is active; otherwise responds 403.
  */
 export function requireRole(...roles: Role[]): RequestHandler {
   return (req, res, next) => {
     const user = req.user;
-    if (user !== undefined && user !== null && roles.includes(user.role)) {
+    if (
+      user !== undefined &&
+      user !== null &&
+      user.status === "active" &&
+      roles.includes(user.role)
+    ) {
       next();
       return;
     }
