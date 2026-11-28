@@ -100,6 +100,32 @@ export type InitialTicketUrgency = (typeof INITIAL_TICKET_URGENCIES)[number];
 export const DEFAULT_TICKET_PRIORITY = "Belum ditentukan";
 
 /**
+ * Design brief status values (design doc §7.4 / PRD §10.4, AC-022): whether the
+ * design brief is complete or still awaiting information from the requester.
+ */
+export const DESIGN_BRIEF_STATUSES = ["Lengkap", "Menunggu informasi"] as const;
+export type DesignBriefStatus = (typeof DESIGN_BRIEF_STATUSES)[number];
+
+/**
+ * Design category (PRD §8.4 Desain; design doc §7.3 ticket categories).
+ */
+export const DESIGN_CATEGORY: TicketCategory = "Desain";
+
+/**
+ * Placeholder values permitted for design fields before finalization
+ * (design doc §7.4 / PRD §8.4 Desain).
+ */
+export const DESIGN_SIZE_FORMAT_UNKNOWN = "Belum ditentukan";
+export const DESIGN_FINAL_TEXT_UNKNOWN = "Belum final";
+
+/**
+ * Whether a ticket category is the design category (brief/design workflow).
+ */
+export function isDesignCategory(category: string | null | undefined): category is TicketCategory {
+  return category === DESIGN_CATEGORY;
+}
+
+/**
  * A persisted ticket (design doc §7.3: Tiket). Status enums are owned here (Task 2).
  */
 export interface Ticket {
@@ -124,4 +150,14 @@ export interface Ticket {
   cancelledReason: string | null;
   reopenReason: string | null;
   duplicateOfTicketId: string | null;
+  /** Design brief fields (design doc §7.4 / PRD §8.4 Desain); design tickets only. */
+  designOutputType: string | null;
+  designPurpose: string | null;
+  designSizeFormat: string | null;
+  designFinalText: string | null;
+  designMaterials: string | null;
+  /** Design brief completeness flag (design doc §7.4 / PRD §10.4, AC-022); design tickets only. */
+  designBriefStatus: DesignBriefStatus | null;
+  /** Design draft version (design doc §10.4, AC-023); a new draft never overwrites a prior version. */
+  designDraftVersion: number | null;
 }

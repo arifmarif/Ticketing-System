@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { validateTicketInput } from "../../src/tickets/validation";
+import type { DesignBriefStatus } from "../../src/domain/types";
 
 describe("ticket validation", () => {
   it("rejects title shorter than 5 chars", () => {
@@ -80,5 +81,83 @@ describe("ticket validation", () => {
       urgency: "Normal",
     });
     expect(result.valid).toBe(true);
+  });
+
+  it("rejects a design ticket without the mandatory design deadline", () => {
+    const result = validateTicketInput({
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.tenggat).toBeDefined();
+  });
+
+  it("rejects design tickets missing required design fields", () => {
+    const result = validateTicketInput({
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designFinalText: "Belum final",
+      designSizeFormat: "Belum ditentukan",
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.designPurpose).toBeDefined();
+  });
+
+  it("accepts a design ticket with required design fields and mandatory design deadline", () => {
+    const result = validateTicketInput({
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual({});
+  });
+
+  it("accepts a design ticket with an explicit complete brief status", () => {
+    const result = validateTicketInput({
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designBriefStatus: "Lengkap" as DesignBriefStatus,
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it("rejects an unknown design brief status", () => {
+    const result = validateTicketInput({
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designBriefStatus: "Tidak tahu" as DesignBriefStatus,
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.designBriefStatus).toBeDefined();
   });
 });

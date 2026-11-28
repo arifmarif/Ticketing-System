@@ -25,6 +25,13 @@ CREATE TABLE IF NOT EXISTS tiket (
     cancelled_reason TEXT,
     reopen_reason TEXT,
     duplicate_of_ticket_id VARCHAR(20),
+    design_output_type VARCHAR(120),
+    design_purpose TEXT,
+    design_size_format VARCHAR(120),
+    design_final_text TEXT,
+    design_materials TEXT,
+    design_brief_status VARCHAR(50),
+    design_draft_version INT,
     CONSTRAINT tiket_nomor_tiket_key UNIQUE (nomor_tiket)
 );
 

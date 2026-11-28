@@ -1,8 +1,13 @@
 import {
+  DESIGN_BRIEF_STATUSES,
+  DESIGN_FINAL_TEXT_UNKNOWN,
+  DESIGN_SIZE_FORMAT_UNKNOWN,
   INITIAL_TICKET_URGENCIES,
   TICKET_CATEGORIES,
+  isDesignCategory,
 } from "../domain/types";
 import type {
+  DesignBriefStatus,
   InitialTicketUrgency,
   TicketCategory,
 } from "../domain/types";
@@ -25,6 +30,14 @@ export interface TicketInput {
   location?: string | null;
   assignee?: string | null;
   tenggat?: Date | null;
+  /** Design brief fields (design doc §7.4 / PRD §8.4 Desain). */
+  designOutputType?: string | null;
+  designPurpose?: string | null;
+  designSizeFormat?: string | null;
+  designFinalText?: string | null;
+  designMaterials?: string | null;
+  /** Design brief completeness flag (design doc §7.4 / PRD §10.4, AC-022). */
+  designBriefStatus?: DesignBriefStatus | null;
 }
 
 /**
@@ -55,7 +68,9 @@ function isInitialUrgency(value: string | undefined): value is InitialTicketUrge
  * - kategori wajib (WAJIB; one of the five design categories);
  * - judul wajib after trim: 5-120 chars;
  * - deskripsi wajib after trim: min 10 chars;
- * - urgensi awal wajib (Rendah / Normal / Mendesak).
+ * - urgensi awal wajib (Rendah / Normal / Mendesak);
+ * - design category (Desain): design-required brief fields (WAJIB per PRD §8.4)
+ *   and mandatory design deadline (tenggat wajib) before any ticket is created.
  */
 export function validateTicketInput(input: TicketInput): ValidationResult {
   const errors: Record<string, string> = {};
@@ -78,6 +93,43 @@ export function validateTicketInput(input: TicketInput): ValidationResult {
 
   if (!input.urgency || !isInitialUrgency(input.urgency)) {
     errors.urgency = "Urgensi awal wajib dipilih.";
+  }
+
+  if (isDesignCategory(input.category)) {
+    // Design-required brief fields (PRD §8.4 Desain; WAJIB) — design ticket.
+    const designOutputType = (input.designOutputType ?? "").trim();
+    if (designOutputType.length === 0) {
+      errors.designOutputType = "Jenis keluaran desain wajib diisi.";
+    }
+
+    const designPurpose = (input.designPurpose ?? "").trim();
+    if (designPurpose.length === 0) {
+      errors.designPurpose = "Tujuan desain wajib diisi.";
+    }
+
+    const designSizeFormat = (input.designSizeFormat ?? "").trim();
+    if (designSizeFormat.length === 0) {
+      errors.designSizeFormat = `Ukuran/format desain wajib diisi atau "${DESIGN_SIZE_FORMAT_UNKNOWN}".`;
+    }
+
+    const designFinalText = (input.designFinalText ?? "").trim();
+    if (designFinalText.length === 0) {
+      errors.designFinalText = `Teks final desain wajib diisi sebelum produksi atau "${DESIGN_FINAL_TEXT_UNKNOWN}".`;
+    }
+
+    // Mandatory design deadline (PRD §8.4 Desain: "Tenggat yang diminta: wajib").
+    if (input.tenggat === null || input.tenggat === undefined) {
+      errors.tenggat = "Tenggat desain wajib diisi untuk tiket kategori Desain.";
+    }
+
+    // Design brief completeness flag (PRD §10.4 / AC-022); optional but must be known.
+    if (
+      input.designBriefStatus !== undefined &&
+      input.designBriefStatus !== null &&
+      !DESIGN_BRIEF_STATUSES.includes(input.designBriefStatus)
+    ) {
+      errors.designBriefStatus = "Status kelengkapan brief desain tidak valid.";
+    }
   }
 
   return {

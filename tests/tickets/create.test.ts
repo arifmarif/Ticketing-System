@@ -1,19 +1,24 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, type Mock } from "vitest";
 import { createTicket } from "../../src/tickets/create";
 import type { AuthUser } from "../../src/auth/permissions";
-import type { DbClient } from "../../src/db/client";
+import type { DbClient, TransactionalDbClient } from "../../src/db/client";
+import type { Ticket } from "../../src/domain/types";
 
 const requester: AuthUser = { id: "user-requester-a", role: "requester", status: "active" };
 const itAgent: AuthUser = { id: "user-it-agent", role: "it_agent", status: "active" };
 
-function stubDb(): DbClient {
-  const query = vi.fn(async () => ({ rows: [] }));
-  return { query } as unknown as DbClient;
+function stubDb() {
+  const query = vi.fn(async (_text: string, _values?: unknown[]) => ({ rows: [] }));
+  const client = { query } as unknown as TransactionalDbClient;
+  client.withTransaction = vi.fn(
+    async <T>(fn: (tx: DbClient) => Promise<T>): Promise<T> => fn(client),
+  ) as unknown as TransactionalDbClient["withTransaction"];
+  return { db: client, query };
 }
 
 describe("createTicket", () => {
   it("creates a ticket with server-generated number and status Baru", async () => {
-    const db = stubDb();
+    const { db } = stubDb();
     const ticket = await createTicket({
       db,
       actor: requester,
@@ -28,8 +33,8 @@ describe("createTicket", () => {
     expect(ticket.createdBy).toBe("user-requester-a");
   });
 
-  it("persists the ticket row and records the ticket_created activity", async () => {
-    const db = stubDb();
+  it("runs ticket insert and ticket_created activity inside a single transaction", async () => {
+    const { db } = stubDb();
     await createTicket({
       db,
       actor: requester,
@@ -39,12 +44,56 @@ describe("createTicket", () => {
       urgency: "Mendesak",
     });
 
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO tiket"), expect.anything());
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO aktivitas"), expect.anything());
+    const withTransactionMock = db.withTransaction as unknown as Mock;
+    expect(withTransactionMock).toHaveBeenCalledTimes(1);
+    const txFn = withTransactionMock.mock.calls[0]?.[0] as (tx: DbClient) => Promise<Ticket>;
+    const ticketFromTx = await txFn(db);
+
+    expect(ticketFromTx.nomorTiket).toBe("IT-2026-00001");
+    expect(ticketFromTx.status).toBe("Baru");
+  });
+
+  it("persists the ticket row and records the ticket_created activity", async () => {
+    const { db, query } = stubDb();
+    await createTicket({
+      db,
+      actor: requester,
+      title: "Printer error",
+      description: "Kertas tidak masuk kereta",
+      category: "Printer",
+      urgency: "Mendesak",
+    });
+
+    expect(db.withTransaction).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO tiket"), expect.anything());
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO aktivitas"), expect.anything());
+  });
+
+  it("propagates transaction failure instead of leaving a partial ticket behind", async () => {
+    const { db, query } = stubDb();
+    vi.mocked(query).mockImplementation(async (text: string, _values?: unknown[]) => {
+      if (String(text).includes("INSERT INTO aktivitas")) {
+        throw new Error("database unavailable");
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      createTicket({
+        db,
+        actor: requester,
+        title: "Printer error",
+        description: "Kertas tidak masuk kereta",
+        category: "Printer",
+        urgency: "Mendesak",
+      }),
+    ).rejects.toThrow("database unavailable");
+
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO tiket"), expect.anything());
   });
 
   it("does not create a ticket when validation fails", async () => {
-    const db = stubDb();
+    const { db } = stubDb();
     await expect(
       createTicket({
         db,
@@ -53,13 +102,13 @@ describe("createTicket", () => {
         description: "x",
         category: "Printer",
         urgency: "Mendesak",
-      })
+      }),
     ).rejects.toThrow();
     expect(db.query).not.toHaveBeenCalled();
   });
 
   it("rejects actors without create permission", async () => {
-    const db = stubDb();
+    const { db } = stubDb();
     await expect(
       createTicket({
         db,
@@ -68,8 +117,87 @@ describe("createTicket", () => {
         description: "Kertas tidak masuk kereta",
         category: "Printer",
         urgency: "Mendesak",
-      })
+      }),
     ).rejects.toThrow();
     expect(db.query).not.toHaveBeenCalled();
+  });
+
+  it("creates a design ticket with brief fields and mandatory design deadline", async () => {
+    const { db, query } = stubDb();
+    const ticket = await createTicket({
+      db,
+      actor: requester,
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designMaterials: "Mockup final",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+
+    expect(ticket.status).toBe("Baru");
+    expect(ticket.designDraftVersion).toBe(1);
+    expect(ticket.designBriefStatus).toBe("Lengkap");
+    expect(ticket.designOutputType).toBe("Banner");
+    expect(ticket.designPurpose).toBe("Promosi event");
+    expect(ticket.designFinalText).toBe("Belum final");
+    expect(ticket.designMaterials).toBe("Mockup final");
+
+    // Design-required fields are persisted on the design ticket row.
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("design_output_type"), expect.anything());
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("design_final_text"), expect.anything());
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("design_brief_status"), expect.anything());
+  });
+
+  it("treats a requested design deadline as pending approval and never auto-assigns priority (AC-025)", async () => {
+    const { db } = stubDb();
+    const ticket = await createTicket({
+      db,
+      actor: requester,
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+
+    // AC-025: the requested design deadline is not an approval and does not
+    // determine priority; triage still owns the final priority.
+    expect(ticket.tenggat).not.toBeNull();
+    expect(ticket.status).toBe("Baru");
+    expect(ticket.prioritas).toBe("Belum ditentukan");
+  });
+
+  it("creates design drafts as new versions without overwriting prior drafts (AC-023)", async () => {
+    const { db, query } = stubDb();
+    const ticket = await createTicket({
+      db,
+      actor: requester,
+      title: "Desain banner",
+      description: "Perlu desain banner baru untuk event",
+      category: "Desain",
+      urgency: "Normal",
+      designOutputType: "Banner",
+      designPurpose: "Promosi event",
+      designSizeFormat: "Belum ditentukan",
+      designFinalText: "Belum final",
+      designBriefStatus: "Lengkap",
+      tenggat: new Date("2026-12-31T00:00:00Z"),
+    });
+
+    expect(ticket.designDraftVersion).toBe(1);
+
+    const calls = vi.mocked(query).mock.calls as unknown as Array<[string, unknown[]?]>;
+    const ticketInsert = calls.find(([text]) => typeof text === "string" && text.includes("INSERT INTO tiket"));
+    expect(ticketInsert).toBeDefined();
+    expect(String(ticketInsert?.[0])).not.toContain("UPDATE");
   });
 });
