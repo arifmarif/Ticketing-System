@@ -57,6 +57,8 @@ export interface TransitionContext {
   reopenReason?: string | null;
   /** Pertanyaan/tindakan yang diminta kepada pengguna (WAJIB untuk → Menunggu informasi pengguna; AC-014). */
   question?: string | null;
+  /** Jawaban atau aktivitas tercatat (WAJIB untuk → Dalam triage dari "Menunggu informasi pengguna"; design §7.1 row 124). */
+  answer?: string | null;
   /** Alasan dan tindak lanjut pihak/barang yang ditunggu (WAJIB untuk → Menunggu pihak/barang lain; AC-015). */
   waitingReason?: string | null;
   /** Catatan solusi/hasil tersedia untuk konfirmasi pengguna (WAJIB untuk → Menunggu konfirmasi pengguna). */
@@ -143,6 +145,13 @@ export function validateTransition(
   }
 
   switch (to) {
+    case "Dalam triage":
+      // Design §7.1 row 124: dari "Menunggu informasi pengguna", wajib jawaban atau
+      // aktivitas tercatat sebelum tiket dapat kembali ke dalam triage.
+      if (from === "Menunggu informasi pengguna" && !hasText(context.answer)) {
+        return reject("Jawaban atau aktivitas tercatat wajib dicatat sebelum tiket dapat dikembalikan ke dalam triage.");
+      }
+      break;
     case "Selesai":
       // Hasil dan alasan wajib tanpa konfirmasi (AC-013); konfirmasi pengguna
       // tercatat sebagai catatan solusi/hasil.
@@ -156,11 +165,18 @@ export function validateTransition(
         return reject("Hasil penyelesaian wajib tersedia sebelum tiket dapat ditutup.");
       }
       break;
-    case "Dibatalkan":
+    case "Dibatalkan": {
       if (!hasText(context.cancelReason)) {
         return reject("Alasan pembatalan wajib diisi sebelum tiket dapat dibatalkan.");
       }
+      // FR-014: menandai tiket duplikat (dengan tautan nomor tiket utama) wajib
+      // mencatat nomor tiket utama bila tiket ini ditandai duplikat.
+      const duplicateOfTicketId = context.duplicateOfTicketId ?? ticket.duplicateOfTicketId;
+      if (context.duplicateOfTicketId != null && !hasText(duplicateOfTicketId)) {
+        return reject("Nomor tiket utama bila tiket ini ditandai duplikat wajib dicatat sebelum tiket dapat dibatalkan.");
+      }
       break;
+    }
     case "Menunggu informasi pengguna":
       if (!hasText(context.question)) {
         return reject("Pertanyaan atau tindakan yang diminta wajib dicatat sebelum menunggu informasi pengguna.");
@@ -201,7 +217,8 @@ export function validateTransition(
       break;
     }
     default:
-      break;
+      // Design §7.1: transisi yang tidak tercantum harus ditolak tanpa mengubah tiket.
+      return reject(`Transisi status dari "${from}" ke "${to}" tidak diizinkan.`);
   }
 
   return { allowed: true, from, to, reason: null };

@@ -47,6 +47,7 @@ function makeContext(overrides: Partial<TransitionContext> = {}): TransitionCont
     cancelReason: null,
     reopenReason: null,
     question: null,
+    answer: null,
     waitingReason: null,
     solutionNote: null,
     assignee: null,
@@ -58,6 +59,11 @@ function makeContext(overrides: Partial<TransitionContext> = {}): TransitionCont
 describe("status transitions", () => {
   it("rejects unlisted transition", () => {
     const result = validateTransition(makeTicket({ status: "Baru" }), "Selesai", itAgent, makeContext());
+    expect(result.allowed).toBe(false);
+  });
+
+  it("rejects unknown target statuses without falling through to allowed", () => {
+    const result = validateTransition(makeTicket({ status: "Baru" }), "Status Tidak Dikenal" as unknown as TicketStatus, itAgent, makeContext());
     expect(result.allowed).toBe(false);
   });
 
@@ -88,6 +94,22 @@ describe("status transitions", () => {
       cancelReason: "Tidak relevan pada kantor",
     }));
     expect(result.allowed).toBe(true);
+  });
+
+  it("allows marking a duplicate ticket with a cancel reason and main ticket link (FR-014)", () => {
+    const result = validateTransition(makeTicket(), "Dibatalkan", itAgent, makeContext({
+      cancelReason: "Kendala sudah dilaporkan pada tiket utama",
+      duplicateOfTicketId: "IT-2026-00002",
+    }));
+    expect(result.allowed).toBe(true);
+  });
+
+  it("rejects marking a duplicate ticket without the main ticket link (FR-014)", () => {
+    const result = validateTransition(makeTicket(), "Dibatalkan", itAgent, makeContext({
+      cancelReason: "Kendala sudah dilaporkan pada tiket utama",
+      duplicateOfTicketId: "",
+    }));
+    expect(result.allowed).toBe(false);
   });
 
   it("rejects status transitions from requesters", () => {
@@ -126,6 +148,18 @@ describe("status transitions", () => {
 
   it("rejects closing a resolved ticket when the resolution is empty", () => {
     const result = validateTransition(makeTicket({ status: "Selesai" }), "Ditutup", itAgent, makeContext());
+    expect(result.allowed).toBe(false);
+  });
+
+  it("allows returning to triage after the user answer is recorded", () => {
+    const result = validateTransition(makeTicket({ status: "Menunggu informasi pengguna" }), "Dalam triage", itAgent, makeContext({
+      answer: "Driver printer rusak setelah pembaruan terakhir",
+    }));
+    expect(result.allowed).toBe(true);
+  });
+
+  it("rejects returning to triage without a recorded answer", () => {
+    const result = validateTransition(makeTicket({ status: "Menunggu informasi pengguna" }), "Dalam triage", itAgent, makeContext());
     expect(result.allowed).toBe(false);
   });
 
