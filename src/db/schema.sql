@@ -1,0 +1,45 @@
+-- Sistem Ticketing IT Support - database schema
+-- Source of entities: design doc §7.3 (Tiket, Aktivitas, Komentar, Lampiran, Pengguna)
+-- Task 2 scope: Tiket + Aktivitas. Komentar/Lampiran/Pengguna DDL in later tasks.
+
+CREATE TABLE IF NOT EXISTS tiket (
+    id BIGSERIAL PRIMARY KEY,
+    nomor_tiket VARCHAR(20) NOT NULL,
+    judul VARCHAR(120) NOT NULL,
+    deskripsi TEXT NOT NULL,
+    kategori VARCHAR(50) NOT NULL,
+    status VARCHAR(50) NOT NULL DEFAULT 'Baru',
+    dampak VARCHAR(50),
+    urgensi_awal VARCHAR(20) NOT NULL,
+    urgensi_triage VARCHAR(20),
+    prioritas VARCHAR(20) NOT NULL DEFAULT 'Belum ditentukan',
+    lokasi VARCHAR(120),
+    penanggung_jawab VARCHAR(120),
+    created_by VARCHAR(120) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    first_assigned_at TIMESTAMPTZ,
+    resolved_at TIMESTAMPTZ,
+    closed_at TIMESTAMPTZ,
+    cancelled_reason TEXT,
+    reopen_reason TEXT,
+    duplicate_of_ticket_id VARCHAR(20),
+    CONSTRAINT tiket_nomor_tiket_key UNIQUE (nomor_tiket)
+);
+
+CREATE INDEX IF NOT EXISTS tiket_status_idx ON tiket (status);
+
+CREATE TABLE IF NOT EXISTS aktivitas (
+    id BIGSERIAL PRIMARY KEY,
+    ticket_id VARCHAR(20) NOT NULL,
+    actor VARCHAR(120) NOT NULL,
+    type VARCHAR(50) NOT NULL,
+    "before" JSONB,
+    "after" JSONB,
+    reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT aktivitas_ticket_fkey
+        FOREIGN KEY (ticket_id) REFERENCES tiket (nomor_tiket) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS aktivitas_ticket_created_idx ON aktivitas (ticket_id, created_at DESC);
