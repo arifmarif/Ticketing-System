@@ -72,3 +72,56 @@ export const TERMINAL_TICKET_STATUSES = [
 ] as const;
 
 export type TerminalTicketStatus = (typeof TERMINAL_TICKET_STATUSES)[number];
+
+/**
+ * Ticket categories (design doc §7.3 / PRD FR-003, §8.4).
+ * Five mandatory categories; requesters may pick "Kendala IT lainnya" when the
+ * right category is not known yet.
+ */
+export const TICKET_CATEGORIES = [
+  "Printer",
+  "Ganti toner",
+  "Jaringan",
+  "Desain",
+  "Kendala IT lainnya",
+] as const;
+export type TicketCategory = (typeof TICKET_CATEGORIES)[number];
+
+/**
+ * Urgency levels an requester may pick at submission (design doc §7.2/§7.7 PRD):
+ * Rendah, Normal, or Mendesak.
+ */
+export const INITIAL_TICKET_URGENCIES = ["Rendah", "Normal", "Mendesak"] as const;
+export type InitialTicketUrgency = (typeof INITIAL_TICKET_URGENCIES)[number];
+
+/**
+ * Priority used until triage assigns the final priority (design doc §7.7).
+ */
+export const DEFAULT_TICKET_PRIORITY = "Belum ditentukan";
+
+/**
+ * A persisted ticket (design doc §7.3: Tiket). Status enums are owned here (Task 2).
+ */
+export interface Ticket {
+  nomorTiket: string;
+  judul: string;
+  deskripsi: string;
+  kategori: string;
+  status: TicketStatus;
+  dampak: string | null;
+  urgensiAwal: string;
+  urgensiTriage: string | null;
+  prioritas: string;
+  lokasi: string | null;
+  penanggungJawab: string | null;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+  firstAssignedAt: Date | null;
+  resolvedAt: Date | null;
+  closedAt: Date | null;
+  tenggat: Date | null;
+  cancelledReason: string | null;
+  reopenReason: string | null;
+  duplicateOfTicketId: string | null;
+}
