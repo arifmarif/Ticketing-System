@@ -18,6 +18,44 @@ describe("recordActivity", () => {
 
     await recordActivity(input);
 
-    expect(query).toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO aktivitas"),
+      [
+        "IT-2026-00001",
+        "petugas",
+        "status_change",
+        { status: "Baru" },
+        { status: "Dalam triage" },
+        "tiket ditinjau",
+      ]
+    );
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("now()"),
+      expect.anything()
+    );
+  });
+
+  it("coerces optional before/after/reason to null and uses server time (now())", async () => {
+    const query = vi.fn(async () => ({ rows: [] }));
+    const stubDb = { query } as unknown as DbClient;
+    const input = {
+      db: stubDb,
+      ticketId: "IT-2026-00003",
+      actor: "petugas",
+      type: "assignment",
+    } as unknown as ActivityInput;
+
+    await recordActivity(input);
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO aktivitas"),
+      ["IT-2026-00003", "petugas", "assignment", null, null, null]
+    );
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("now()"),
+      expect.anything()
+    );
   });
 });

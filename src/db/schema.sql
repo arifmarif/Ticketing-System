@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS tiket (
     first_assigned_at TIMESTAMPTZ,
     resolved_at TIMESTAMPTZ,
     closed_at TIMESTAMPTZ,
+    tenggat TIMESTAMPTZ,
     cancelled_reason TEXT,
     reopen_reason TEXT,
     duplicate_of_ticket_id VARCHAR(20),
