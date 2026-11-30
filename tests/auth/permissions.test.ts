@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { can, type AuthUser, type TicketAccess } from "../../src/auth/permissions";
+import { can, canCreateOnBehalf, type AuthUser, type TicketAccess } from "../../src/auth/permissions";
 
 const requesterA: AuthUser = { id: "user-requester-a", role: "requester", status: "active" };
 const requesterB: AuthUser = { id: "user-requester-b", role: "requester", status: "active" };
@@ -32,6 +32,27 @@ describe("permissions", () => {
 
   it("requester can create a ticket", () => {
     expect(can(requesterA, "create", undefined)).toBe(true);
+  });
+
+  it("it_agent can create a ticket on behalf of a requester (design §7.2 / PRD §4.4 WAJIB)", () => {
+    expect(can(itAgent, "create", undefined)).toBe(true);
+    expect(canCreateOnBehalf(itAgent, requesterA)).toBe(true);
+  });
+
+  it("admin can create a ticket on behalf of a requester (design §7.2 / PRD §4.4 WAJIB)", () => {
+    expect(can(admin, "create", undefined)).toBe(true);
+    expect(canCreateOnBehalf(admin, requesterB)).toBe(true);
+  });
+
+  it("staff cannot create a ticket on behalf of another staff member (no impersonation)", () => {
+    expect(canCreateOnBehalf(itAgent, itAgent)).toBe(false);
+    expect(canCreateOnBehalf(admin, itAgent)).toBe(false);
+    expect(canCreateOnBehalf(itAgent, admin)).toBe(false);
+  });
+
+  it("requester can create a ticket only for themselves", () => {
+    expect(canCreateOnBehalf(requesterA, requesterA)).toBe(true);
+    expect(canCreateOnBehalf(requesterA, requesterB)).toBe(false);
   });
 
   it("requester cannot update, assign, or transition tickets", () => {

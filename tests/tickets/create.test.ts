@@ -107,7 +107,7 @@ describe("createTicket", () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
-  it("rejects actors without create permission", async () => {
+  it("rejects staff without an on-behalf requester context", async () => {
     const { db } = stubDb();
     await expect(
       createTicket({
@@ -120,6 +120,40 @@ describe("createTicket", () => {
       }),
     ).rejects.toThrow();
     expect(db.query).not.toHaveBeenCalled();
+  });
+
+  it("creates a ticket on behalf of a requester (design §7.2 / PRD §4.4 WAJIB)", async () => {
+    const { db, query } = stubDb();
+    const ticket = await createTicket({
+      db,
+      actor: itAgent,
+      requester: requester,
+      title: "Printer error",
+      description: "Kertas tidak masuk kereta",
+      category: "Printer",
+      urgency: "Mendesak",
+    });
+
+    expect(ticket.status).toBe("Baru");
+    expect(ticket.createdBy).toBe(requester.id);
+    expect(db.withTransaction).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO tiket"), expect.anything());
+  });
+
+  it("rejects staff creating a ticket on behalf of another staff member (no impersonation)", async () => {
+    const { db, query } = stubDb();
+    await expect(
+      createTicket({
+        db,
+        actor: itAgent,
+        requester: itAgent,
+        title: "Printer error",
+        description: "Kertas tidak masuk kereta",
+        category: "Printer",
+        urgency: "Mendesak",
+      }),
+    ).rejects.toThrow();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it("creates a design ticket with brief fields and mandatory design deadline", async () => {

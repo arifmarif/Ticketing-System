@@ -1,6 +1,6 @@
 import { generateTicketNumber } from "../domain/ticket-number";
 import { recordActivity } from "../domain/activity";
-import { can, type AuthUser } from "../auth/permissions";
+import { can, canCreateOnBehalf, type AuthUser } from "../auth/permissions";
 import type { DbClient, TransactionalDbClient } from "../db/client";
 import { DEFAULT_TICKET_PRIORITY, isDesignCategory, type DesignBriefStatus, type Ticket } from "../domain/types";
 import { validateTicketInput } from "./validation";
@@ -9,6 +9,13 @@ import type { TicketInput } from "./validation";
 export interface CreateTicketInput extends TicketInput {
   db: TransactionalDbClient;
   actor: AuthUser;
+  /**
+   * Requester the ticket is created for (design doc §7.2 / PRD §4.4 WAJIB: Petugas IT
+   * "Ya, bila membuat atas nama pelapor"; Administrator: Ya). Required when a staff member
+   * creates a ticket on behalf of a requester; requester-created tickets always attribute
+   * the ticket to the authenticated actor (server-derived, never client-supplied — AC-005).
+   */
+  requester?: AuthUser | null;
 }
 
 /**
@@ -38,6 +45,19 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
   if (!can(input.actor, "create")) {
     throw new Error("Anda tidak memiliki izin untuk membuat tiket.");
   }
+
+  // Design doc §7.2 / PRD §4.4 (WAJIB) — Membuat tiket: staff may create a ticket on
+  // behalf of a requester ("membuat atas nama pelapor"); requester self-creation keeps the
+  // requester identity server-derived from the authenticated actor (never client input — AC-005).
+  // Staff cannot impersonate another staff member as the on-behalf requester (see canCreateOnBehalf).
+  const requesterIdentity: AuthUser | null =
+    input.actor.role === "requester"
+      ? input.actor
+      : input.requester ?? null;
+  if (!canCreateOnBehalf(input.actor, requesterIdentity)) {
+    throw new Error("Anda tidak memiliki izin untuk membuat tiket.");
+  }
+  const requesterId = requesterIdentity ? requesterIdentity.id : input.actor.id;
 
   const db = input.db;
 
@@ -85,7 +105,7 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
         priority,
         input.location ?? null,
         input.assignee ?? null,
-        input.actor.id,
+        requesterId,
         input.tenggat ?? null,
         input.designOutputType ?? null,
         input.designPurpose ?? null,
@@ -141,7 +161,7 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
       prioritas: priority,
       lokasi: input.location ?? null,
       penanggungJawab: input.assignee ?? null,
-      createdBy: input.actor.id,
+      createdBy: requesterId,
       createdAt: now,
       updatedAt: now,
       firstAssignedAt: null,

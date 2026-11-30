@@ -55,7 +55,8 @@ export function isStaffRole(role: Role): boolean {
  *
  * - Requesters manage their own tickets: create, read own, comment own.
  * - IT staff (it_agent / admin) manage all tickets in the office scope and may
- *   read internal notes (never for requesters).
+ *   read internal notes (never for requesters); they may also create a ticket
+ *   on behalf of a requester (design doc §7.2 / PRD §4.4 WAJIB — Membuat tiket).
  * - Status transitions, assignment, and field updates are staff-only; the
  *   workflow-level transition rules themselves are owned by the tickets module.
  * - Inactive accounts hold no permissions (AC-010).
@@ -70,9 +71,19 @@ export function can(
   }
 
   switch (action) {
-    case "create":
-      // Only requesters submit tickets in v1 (design doc §7.2).
-      return user.role === "requester";
+    case "create": {
+      // Design doc §7.2 / PRD §4.4 (WAJIB) — Membuat tiket matrix:
+      // Pengguna: Ya; Petugas IT: "Ya, bila membuat atas nama pelapor"; Admin: Ya.
+      // - Requester: may create a ticket for themselves (self-creation; the requester
+      //   identity is the authenticated actor and is never taken from client input).
+      // - IT staff (it_agent) / admin: may create a ticket on behalf of a requester
+      //   ("membuat atas nama pelapor"); staff cannot impersonate another staff member
+      //   (the on-behalf requester must be a requester account — see canCreateOnBehalf).
+      if (user.role === "requester") {
+        return true;
+      }
+      return isStaffRole(user.role);
+    }
     case "read":
       if (isStaffRole(user.role)) {
         // Office-wide visibility handled by later search/queue tasks; staff
@@ -99,4 +110,34 @@ export function can(
     default:
       return false;
   }
+}
+
+/**
+ * Whether `actor` may create a ticket on behalf of `requester`
+ * (design doc §7.2 / PRD §4.4 WAJIB — Membuat tiket matrix: Petugas IT
+ * "Ya, bila membuat atas nama pelapor"; Administrator: Ya).
+ *
+ * - A requester may create a ticket for themselves (self-creation; the requester
+ *   identity is the authenticated actor and is never client-supplied).
+ * - IT staff (it_agent) / admin may create a ticket on behalf of a requester.
+ * - Staff cannot impersonate another staff member as the on-behalf requester: the
+ *   on-behalf requester must be a requester account.
+ */
+export function canCreateOnBehalf(
+  user: AuthUser | null | undefined,
+  requester: AuthUser | null | undefined,
+): boolean {
+  if (user === null || user === undefined || user.status !== "active") {
+    return false;
+  }
+  if (requester === null || requester === undefined) {
+    return false;
+  }
+  if (user.role === "requester") {
+    // Requester self-creation: the requester may only create for themselves.
+    return requester.id === user.id;
+  }
+  // IT staff (it_agent / admin) create on behalf of a requester; impersonating a staff
+  // member as the on-behalf requester is not permitted.
+  return isStaffRole(user.role) && requester.role === "requester";
 }

@@ -172,14 +172,28 @@ describe("AC coverage: submission, validation, and creation (AC-001..AC-004)", (
 
 describe("AC coverage: access control, internal notes, and inactive accounts (AC-005..AC-010)", () => {
   it("AC-005: a manipulated request cannot turn a staff member into the requester or submit as the requester", async () => {
-    const { db } = stubDb();
-    // Staff cannot submit tickets on behalf of a requester (create is requester-only on v1).
+    const deniedDb = stubDb();
+    // Staff cannot create without an on-behalf requester context (design §7.2 / PRD §4.4 WAJIB
+    // requires staff to create on behalf of a requester).
     await expect(
-      createTicket({ db, actor: itAgent, title: "Printer error", description: "Kertas tidak masuk kereta", category: "Printer", urgency: "Mendesak" }),
+      createTicket({ db: deniedDb.db, actor: itAgent, title: "Printer error", description: "Kertas tidak masuk kereta", category: "Printer", urgency: "Mendesak" }),
     ).rejects.toThrow();
-    expect(db.query).not.toHaveBeenCalled();
+    expect(deniedDb.db.query).not.toHaveBeenCalled();
 
-    // The requester identity always comes from the authenticated actor, never client input.
+    const { db } = stubDb();
+    // Staff may create a ticket on behalf of a requester (design §7.2 / PRD §4.4 WAJIB).
+    const onBehalf = await createTicket({
+      db,
+      actor: itAgent,
+      requester: requesterA,
+      title: "Printer error",
+      description: "Kertas tidak masuk kereta",
+      category: "Printer",
+      urgency: "Mendesak",
+    });
+    expect(onBehalf.createdBy).toBe(requesterA.id);
+
+    // Requester self-creation keeps the requester identity server-derived from the actor.
     const ticket = await createTicket({
       db,
       actor: requesterA,
@@ -189,6 +203,13 @@ describe("AC coverage: access control, internal notes, and inactive accounts (AC
       urgency: "Mendesak",
     });
     expect(ticket.createdBy).toBe(requesterA.id);
+
+    // Staff cannot impersonate another staff member as the on-behalf requester.
+    const impersonationDb = stubDb();
+    await expect(
+      createTicket({ db: impersonationDb.db, actor: itAgent, requester: itAgent, title: "Printer error", description: "Kertas tidak masuk kereta", category: "Printer", urgency: "Mendesak" }),
+    ).rejects.toThrow();
+    expect(impersonationDb.db.query).not.toHaveBeenCalled();
   });
 
   it("AC-006: requester A cannot read, modify, comment on, or search requester B's ticket", async () => {
