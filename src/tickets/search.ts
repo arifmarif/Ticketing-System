@@ -207,9 +207,7 @@ function compareQueueTickets(a: Ticket, b: Ticket, now: Date): number {
     return overdueA ? -1 : 1;
   }
 
-  // 5. Stable final tie-break: oldest first.
-  if (createdA !== createdB) {
-    return createdA - createdB;
-  }
+  // 5. Final tie-break: all ordering keys are equal, so the tickets are equivalent for
+  //    queue ordering purposes; Array#sort is stable, so ties keep their incoming order.
   return 0;
 }
