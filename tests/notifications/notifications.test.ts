@@ -181,6 +181,20 @@ describe("notifications and email failure handling", () => {
       expect(sendEmail).not.toHaveBeenCalled();
       expect(result.recipients).toEqual([]);
       expect(result.failures).toEqual([]);
+      expect(result.delivered).toBe(false);
+    });
+
+    it("reports not delivered when no recipient could be resolved (no false success)", async () => {
+      const { sender, sendEmail } = stubEmailSender({ delivered: true });
+      // user_reply resolves the assigned agent; unassigned ticket -> no recipients.
+      const result = await notify(makeTicket(), "user_reply", { body: "Pengguna membalas" }, {
+        emailSender: sender,
+      });
+
+      expect(result.recipients).toEqual([]);
+      expect(result.delivered).toBe(false);
+      expect(result.failures).toEqual([]);
+      expect(sendEmail).not.toHaveBeenCalled();
     });
 
     it("resolves the assigned agent as recipient for assignment notifications", async () => {

@@ -272,7 +272,8 @@ const defaultEmailSender: EmailSender = {
  * sender -> collect failures -> return NotificationResult. Email failures are recorded on the
  * result (NFR-005) and never thrown, so ticket persistence is never blocked by delivery.
  *
- * Internal notes never reach this fan-out (excluded events short-circuit before sending).
+ * Internal notes never reach this fan-out (excluded events short-circuit before sending) and
+ * are reported with an explicit skip outcome instead of a delivered=true success.
  */
 export async function notify(
   ticket: Ticket,
@@ -282,7 +283,8 @@ export async function notify(
 ): Promise<NotificationResult> {
   if (!isNotificationEvent(event)) {
     // Internal notes and other excluded events never trigger notifications (NFR-002 / AC-008).
-    return { event, recipients: [], delivered: true, failures: [] };
+    // Report an explicit skip (delivered=false) rather than a false success.
+    return { event, recipients: [], delivered: false, failures: [] };
   }
 
   const sender = deps.emailSender ?? defaultEmailSender;
@@ -308,5 +310,10 @@ export async function notify(
     }
   }
 
-  return { event, recipients, delivered: failures.length === 0, failures };
+  // Delivered reflects actual sends: true only when at least one recipient resolved
+  // and none of the sends failed. No resolved recipients -> not delivered (skip path),
+  // never a false success from merely checking for an absence of failures.
+  const delivered = recipients.length > 0 && failures.length === 0;
+
+  return { event, recipients, delivered, failures };
 }
