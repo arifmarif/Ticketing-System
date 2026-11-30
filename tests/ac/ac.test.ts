@@ -3,7 +3,8 @@ import { createTicket } from "../../src/tickets/create";
 import { validateTransition, type TransitionContext } from "../../src/tickets/status";
 import { addComment, canReadComment } from "../../src/comments/comments";
 import { validateUpload, storeAttachment, canReadAttachment, MAX_FILE_SIZE_BYTES } from "../../src/attachments/attachments";
-import { notify, isNotificationEvent, type EmailSender, type Ticket, type TicketNotificationEvent } from "../../src/notifications/notifications";
+import { notify, isNotificationEvent, type EmailSender, type TicketNotificationEvent } from "../../src/notifications/notifications";
+import type { Ticket } from "../../src/domain/types";
 import { searchTickets } from "../../src/tickets/search";
 import { can, type AuthUser, type TicketAccess } from "../../src/auth/permissions";
 import { login } from "../../src/auth/auth";
@@ -130,11 +131,12 @@ describe("AC coverage: submission, validation, and creation (AC-001..AC-004)", (
   it("AC-003: an oversized or disallowed attachment is rejected with a clear reason and nothing is persisted", async () => {
     const oversized = validateUpload({ fileName: "big.png", mimeType: "image/png", size: MAX_FILE_SIZE_BYTES + 1 });
     expect(oversized.valid).toBe(false);
-    expect(oversized.errors.size).toBeDefined();
+    // NFR-007: the rejection reason in Bahasa Indonesia must be asserted, not just error-key existence.
+    expect(oversized.errors.size).toBe(`File terlalu besar. Batas ukuran maksimal adalah ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB.`);
 
     const disallowed = validateUpload({ fileName: "page.html", mimeType: "text/html", size: 1024 });
     expect(disallowed.valid).toBe(false);
-    expect(disallowed.errors.mimeType).toBeDefined();
+    expect(disallowed.errors.mimeType).toBe("Jenis file tidak didukung.");
 
     const { db, query } = stubDb();
     await expect(
@@ -146,7 +148,7 @@ describe("AC coverage: submission, validation, and creation (AC-001..AC-004)", (
         db,
         makeTicketAccess(requesterA.id),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(`File terlalu besar. Batas ukuran maksimal adalah ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB.`);
     expect(query).not.toHaveBeenCalled();
   });
 
