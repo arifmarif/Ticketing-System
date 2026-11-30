@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, type Mock } from "vitest";
 import {
   ALLOWED_ATTACHMENT_MIME_TYPES,
   MAX_ATTACHMENTS_PER_TICKET,
@@ -12,7 +12,7 @@ import {
   type AttachmentFile,
 } from "../../src/attachments/attachments";
 import { type AuthUser, type TicketAccess } from "../../src/auth/permissions";
-import type { DbClient } from "../../src/db/client";
+import type { DbClient, TransactionalDbClient } from "../../src/db/client";
 
 const requesterA: AuthUser = { id: "user-requester-a", role: "requester", status: "active" };
 const requesterB: AuthUser = { id: "user-requester-b", role: "requester", status: "active" };
@@ -31,8 +31,11 @@ function stubDb(count = 0) {
     }
     return { rows: [] };
   });
-  const db = { query } as unknown as DbClient;
-  return { db, query };
+  const client = { query } as unknown as TransactionalDbClient;
+  client.withTransaction = vi.fn(
+    async <T>(fn: (tx: DbClient) => Promise<T>): Promise<T> => fn(client),
+  ) as unknown as TransactionalDbClient["withTransaction"];
+  return { db: client, query };
 }
 
 function stubAttachmentRows(row: Record<string, unknown> | null) {
@@ -247,8 +250,37 @@ describe("attachments and file security", () => {
         ),
       ).rejects.toThrow();
 
+      const withTransactionMock = db.withTransaction as unknown as Mock;
+      expect(withTransactionMock).toHaveBeenCalledTimes(1);
+
       expect(query).toHaveBeenCalledWith(expect.stringContaining("COUNT"), expect.anything());
       expect(query).not.toHaveBeenCalledWith(expect.stringContaining("INSERT INTO lampiran"), expect.anything());
+    });
+
+    it("runs the attachment limit check and insert inside a single transaction", async () => {
+      const { db, query } = stubDb(0);
+      const stored = await storeAttachment(
+        "IT-2026-00001",
+        pngFile,
+        requesterA,
+        "public",
+        db,
+        makeTicketAccess(requesterA.id),
+      );
+
+      expect(stored).not.toBeNull();
+
+      const withTransactionMock = db.withTransaction as unknown as Mock;
+      expect(withTransactionMock).toHaveBeenCalledTimes(1);
+      const txFn = withTransactionMock.mock.calls[0]?.[0] as (tx: DbClient) => Promise<Attachment>;
+      const result = await txFn(db);
+      expect(result).not.toBeNull();
+
+      const calls = vi.mocked(query).mock.calls as unknown as Array<[string, unknown[]?]>;
+      const countCall = calls.find(([text]) => typeof text === "string" && text.includes("SELECT COUNT(*) AS count"));
+      const insertCall = calls.find(([text]) => typeof text === "string" && text.includes("INSERT INTO lampiran"));
+      expect(countCall).toBeDefined();
+      expect(insertCall).toBeDefined();
     });
 
     it("allows the requester to store an attachment on own ticket", async () => {

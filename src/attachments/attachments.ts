@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { can, isStaffRole, type AuthUser, type TicketAccess } from "../auth/permissions";
-import type { DbClient } from "../db/client";
+import type { DbClient, TransactionalDbClient } from "../db/client";
 
 /**
  * Attachment and file security rules (design doc 7.3 / design decision #4,
@@ -154,20 +154,24 @@ export function canWriteAttachment(
  * file storage privat; penyimpanan tidak dikendalikan langsung oleh nama file pengguna;
  * tanpa tautan publik permanen).
  *
- * Flow: validate file -> authorize write -> check per-ticket attachment limit ->
- * persist private storage record -> return the stored attachment (no public link).
+ * Flow: validate file -> authorize write -> run the per-ticket count check + insert
+ * inside a single transaction that locks the ticket row -> persist private storage record ->
+ * return the stored attachment (no public link).
  *
  * - Oversized or non-allowlist files are rejected before any persistence (NFR-003: no partial ticket).
  * - Storage key is server-generated and opaque; the user-controlled original file name is
  *   stored as metadata only.
  * - The stored record carries no public permanent link (design decision #4).
+ * - The per-ticket attachment limit check (COUNT) and the INSERT run inside one transaction
+ *   that locks the ticket row first, so concurrent uploads for the same ticket serialize and
+ *   the design limit (max 5 lampiran per tiket) cannot be exceeded (task review fix).
  */
 export async function storeAttachment(
   ticketId: string,
   file: AttachmentFile,
   actor: AuthUser,
   visibility: AttachmentVisibility,
-  db: DbClient,
+  db: TransactionalDbClient,
   ticket?: TicketAccess | null,
 ): Promise<Attachment> {
   const validation = validateUpload(file);
@@ -179,50 +183,56 @@ export async function storeAttachment(
     throw new Error("Anda tidak memiliki izin untuk mengunggah lampiran pada tiket ini.");
   }
 
-  const countResult = await db.query(
-    `SELECT COUNT(*) AS count FROM lampiran WHERE ticket_id = $1`,
-    [ticketId],
-  );
-  const existingCount = Number(
-    (countResult.rows[0] as Record<string, unknown> | undefined)?.count ?? 0,
-  );
+  return db.withTransaction(async (tx) => {
+    // Serialize concurrent attachment writes on the same ticket (FOR UPDATE) so the
+    // per-ticket limit check below is race-free within this transaction.
+    await tx.query(`SELECT id FROM tiket WHERE nomor_tiket = $1 FOR UPDATE`, [ticketId]);
 
-  const countValidation = validateUpload(file, existingCount);
-  if (!countValidation.valid) {
-    throw new Error(Object.values(countValidation.errors).join(" "));
-  }
+    const countResult = await tx.query(
+      `SELECT COUNT(*) AS count FROM lampiran WHERE ticket_id = $1`,
+      [ticketId],
+    );
+    const existingCount = Number(
+      (countResult.rows[0] as Record<string, unknown> | undefined)?.count ?? 0,
+    );
 
-  const now = new Date();
-  const attachment: Attachment = {
-    id: `att-${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`,
-    ticketId,
-    uploadedBy: actor.id,
-    originalFileName: file.fileName,
-    mimeType: file.mimeType,
-    size: file.size,
-    storageKey: `att/${randomUUID()}`,
-    visibility,
-    createdAt: now,
-  };
+    const countValidation = validateUpload(file, existingCount);
+    if (!countValidation.valid) {
+      throw new Error(Object.values(countValidation.errors).join(" "));
+    }
 
-  await db.query(
-    `INSERT INTO lampiran (id, ticket_id, uploaded_by, original_file_name, mime_type, size_bytes, storage_key, visibility, validation_status, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [
-      attachment.id,
+    const now = new Date();
+    const attachment: Attachment = {
+      id: `att-${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`,
       ticketId,
-      actor.id,
-      file.fileName,
-      file.mimeType,
-      file.size,
-      attachment.storageKey,
+      uploadedBy: actor.id,
+      originalFileName: file.fileName,
+      mimeType: file.mimeType,
+      size: file.size,
+      storageKey: `att/${randomUUID()}`,
       visibility,
-      "valid",
-      now,
-    ],
-  );
+      createdAt: now,
+    };
 
-  return attachment;
+    await tx.query(
+      `INSERT INTO lampiran (id, ticket_id, uploaded_by, original_file_name, mime_type, size_bytes, storage_key, visibility, validation_status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        attachment.id,
+        ticketId,
+        actor.id,
+        file.fileName,
+        file.mimeType,
+        file.size,
+        attachment.storageKey,
+        visibility,
+        "valid",
+        now,
+      ],
+    );
+
+    return attachment;
+  });
 }
 
 /**
