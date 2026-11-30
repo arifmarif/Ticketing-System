@@ -5,6 +5,7 @@ import {
   notify,
   renderNotification,
   resolveRecipients,
+  buildTicketUrl,
   DEFAULT_OPS_EMAIL,
   type EmailSender,
   type NotificationPayload,
@@ -125,6 +126,40 @@ describe("notifications and email failure handling", () => {
       expect(message?.body).toContain("Nomor tiket");
       expect(message?.body).toContain("IT-2026-00001");
       expect(message?.body).toContain("Judul");
+    });
+
+    it("includes the login-required ticket link with ticket number, summary, and relevant status (design §11.2 / PRD §11.2)", async () => {
+      const { sender, sendEmail } = stubEmailSender({ delivered: true });
+      const ticket = makeTicket();
+      const rendered = renderNotification(
+        ticket,
+        "status_change",
+        { from: "Baru", to: "Sedang dikerjakan", actorName: "Petugas IT" },
+        new Date("2026-11-28T09:00:00Z"),
+      );
+
+      const ticketUrl = buildTicketUrl(ticket.nomorTiket);
+      expect(ticketUrl).toBe(`http://localhost:3000/tickets/${ticket.nomorTiket}`);
+
+      // Notification content carries: ticket number, summary, relevant status, and login-required link.
+      expect(rendered.subject).toContain(ticket.nomorTiket);
+      expect(rendered.body).toContain(`Nomor tiket: ${ticket.nomorTiket}`);
+      expect(rendered.body).toContain(`Judul: ${ticket.judul}`);
+      expect(rendered.body).toContain(`Status: ${ticket.status}`);
+      expect(rendered.body).toContain(`Link tiket (memerlukan login): ${ticketUrl}`);
+      expect(rendered.body).toContain(`/tickets/${ticket.nomorTiket}`);
+      expect(rendered.body).toContain("Status setelah: Sedang dikerjakan");
+
+      const result = await notify(ticket, "status_change", { from: "Baru", to: "Sedang dikerjakan", actorName: "Petugas IT" }, {
+        emailSender: sender,
+        recipients: [agentEmail],
+      });
+      expect(result.delivered).toBe(true);
+
+      const message = vi.mocked(sendEmail).mock.calls[0]?.[0];
+      expect(message?.body).toContain(`Link tiket (memerlukan login): ${ticketUrl}`);
+      expect(message?.body).toContain(ticket.nomorTiket);
+      expect(message?.body).toContain("Status");
     });
 
     it("returns a delivered result when every recipient email succeeds", async () => {

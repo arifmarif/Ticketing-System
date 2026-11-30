@@ -77,6 +77,14 @@ export const TERMINAL_TICKET_STATUSES = [
 export type TerminalTicketStatus = (typeof TERMINAL_TICKET_STATUSES)[number];
 
 /**
+ * Whether the given ticket status is terminal (design doc §7.1: status terminal is
+ * Selesai, Ditutup, and Dibatalkan; reopen is the only path back to an active status).
+ */
+export function isTerminalTicketStatus(status: string | null | undefined): status is TerminalTicketStatus {
+  return status != null && (TERMINAL_TICKET_STATUSES as readonly string[]).includes(status);
+}
+
+/**
  * Ticket categories (design doc §7.3 / PRD FR-003, §8.4).
  * Five mandatory categories; requesters may pick "Kendala IT lainnya" when the
  * right category is not known yet.

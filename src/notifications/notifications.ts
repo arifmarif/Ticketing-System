@@ -150,6 +150,17 @@ function formatOfficeDateTime(date: Date | null | undefined): string {
 }
 
 /**
+ * Builds the ticket detail URL used in notification emails (design doc §11.2 / PRD §11.2).
+ *
+ * Notification content must include the ticket number, a summary, the relevant status, and a
+ * login-required ticket link. The link points at the authenticated ticket detail page and
+ * therefore requires login to view (never a public/permanent link).
+ */
+export function buildTicketUrl(ticketNumber: string): string {
+  return `${config.appUrl}/tickets/${ticketNumber}`;
+}
+
+/**
  * Renders the notification email subject and body (Bahasa Indonesia, NFR-007) for a ticket event.
  */
 export interface RenderedNotification {
@@ -196,6 +207,10 @@ export function renderNotification(
   if (payload.reason) {
     lines.push(`Alasan: ${payload.reason}`);
   }
+
+  // Design doc §11.2 / PRD §11.2 (WAJIB): notification content carries the ticket number,
+  // summary, relevant status, and a login-required ticket link.
+  lines.push(`Link tiket (memerlukan login): ${buildTicketUrl(ticket.nomorTiket)}`);
 
   lines.push(`Waktu: ${formatOfficeDateTime(now)}`);
   lines.push("", "Salam IT Support,", "Dinas Teknologi Informasi");

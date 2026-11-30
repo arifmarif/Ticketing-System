@@ -1,3 +1,5 @@
+import type { TicketStatus } from "../domain/types";
+
 /**
  * Role definitions and permission rules for the ticketing app
  * (design doc §7.2: Pengguna/pelapor, Petugas IT, Administrator).
@@ -36,12 +38,15 @@ export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
  * Ticket fields needed by the permission layer to decide access.
  * `requesterId` is the user who opened the ticket; `assignedAgentId` is the
  * IT agent currently assigned (design doc §7.3: pelapor / penanggung jawab).
+ * `status` is the current ticket status (design doc §7.1) used for status-aware
+ * permission decisions such as terminal-ticket write blocking (design doc §7.2 / PRD §8.5).
  */
 export interface TicketAccess {
   id?: string;
   nomorTiket?: string;
   requesterId: string;
   assignedAgentId: string | null;
+  status?: TicketStatus | null;
 }
 
 const STAFF_ROLES: readonly Role[] = ["it_agent", "admin"];

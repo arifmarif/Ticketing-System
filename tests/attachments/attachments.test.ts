@@ -20,8 +20,12 @@ const itAgent: AuthUser = { id: "user-it-agent", role: "it_agent", status: "acti
 const admin: AuthUser = { id: "user-admin", role: "admin", status: "active" };
 const inactiveRequester: AuthUser = { id: "user-requester-a", role: "requester", status: "inactive" };
 
-function makeTicketAccess(requesterId: string, assignedAgentId: string | null = null): TicketAccess {
-  return { requesterId, assignedAgentId };
+function makeTicketAccess(
+  requesterId: string,
+  assignedAgentId: string | null = null,
+  status?: TicketAccess["status"],
+): TicketAccess {
+  return { requesterId, assignedAgentId, status };
 }
 
 function stubDb(count = 0) {
@@ -156,6 +160,11 @@ describe("attachments and file security", () => {
       expect(canWriteAttachment(requesterA, "public", makeTicketAccess(requesterA.id))).toBe(true);
     });
 
+    it("requester can write a public attachment on own still-active ticket", () => {
+      expect(canWriteAttachment(requesterA, "public", makeTicketAccess(requesterA.id, null, "Baru"))).toBe(true);
+      expect(canWriteAttachment(requesterA, "public", makeTicketAccess(requesterA.id, null, "Sedang dikerjakan"))).toBe(true);
+    });
+
     it("requester cannot write an attachment on another requester ticket", () => {
       expect(canWriteAttachment(requesterA, "public", makeTicketAccess(requesterB.id))).toBe(false);
     });
@@ -164,8 +173,23 @@ describe("attachments and file security", () => {
       expect(canWriteAttachment(requesterA, "internal", makeTicketAccess(requesterA.id))).toBe(false);
     });
 
+    it("requester cannot write an attachment on own terminal ticket (design §7.2 / PRD §8.5: write-after-close blocked)", () => {
+      expect(canWriteAttachment(requesterA, "public", makeTicketAccess(requesterA.id, null, "Ditutup"))).toBe(false);
+      expect(canWriteAttachment(requesterA, "public", makeTicketAccess(requesterA.id, null, "Dibatalkan"))).toBe(false);
+      expect(canWriteAttachment(requesterA, "public", makeTicketAccess(requesterA.id, null, "Selesai"))).toBe(false);
+    });
+
+    it("staff can write an attachment on an active ticket but not on a terminal ticket (design §7.1 / PRD §8.5)", () => {
+      expect(canWriteAttachment(itAgent, "public", makeTicketAccess(requesterA.id, null, "Sedang dikerjakan"))).toBe(true);
+      expect(canWriteAttachment(admin, "public", makeTicketAccess(requesterB.id, null, "Baru"))).toBe(true);
+      expect(canWriteAttachment(itAgent, "internal", makeTicketAccess(requesterA.id, null, "Dalam triage"))).toBe(true);
+      expect(canWriteAttachment(itAgent, "public", makeTicketAccess(requesterA.id, null, "Ditutup"))).toBe(false);
+      expect(canWriteAttachment(itAgent, "internal", makeTicketAccess(requesterA.id, null, "Dibatalkan"))).toBe(false);
+    });
+
     it("inactive users cannot write attachments", () => {
       expect(canWriteAttachment(inactiveRequester, "public", makeTicketAccess(requesterA.id))).toBe(false);
+      expect(canWriteAttachment(inactiveRequester, "public", makeTicketAccess(requesterA.id, null, "Ditutup"))).toBe(false);
     });
   });
 
@@ -337,6 +361,49 @@ describe("attachments and file security", () => {
         ),
       ).rejects.toThrow();
       expect(query).not.toHaveBeenCalled();
+    });
+
+    it("rejects a requester storing an attachment on a terminal ticket without persisting anything (design §7.2 / PRD §8.5)", async () => {
+      const { db, query } = stubDb(0);
+      await expect(
+        storeAttachment(
+          "IT-2026-00001",
+          pngFile,
+          requesterA,
+          "public",
+          db,
+          makeTicketAccess(requesterA.id, null, "Ditutup"),
+        ),
+      ).rejects.toThrow();
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it("rejects a staff storing an attachment on a terminal ticket without persisting anything (design §7.1 / PRD §8.5)", async () => {
+      const { db, query } = stubDb(0);
+      await expect(
+        storeAttachment(
+          "IT-2026-00001",
+          pngFile,
+          itAgent,
+          "public",
+          db,
+          makeTicketAccess(requesterA.id, null, "Dibatalkan"),
+        ),
+      ).rejects.toThrow();
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it("allows a requester storing an attachment on own still-active ticket", async () => {
+      const { db } = stubDb(0);
+      const stored = await storeAttachment(
+        "IT-2026-00001",
+        pngFile,
+        requesterA,
+        "public",
+        db,
+        makeTicketAccess(requesterA.id, null, "Baru"),
+      );
+      expect(stored).not.toBeNull();
     });
   });
 

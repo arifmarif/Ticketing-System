@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { can, isStaffRole, type AuthUser, type TicketAccess } from "../auth/permissions";
+import { isTerminalTicketStatus } from "../domain/types";
 import type { DbClient, TransactionalDbClient } from "../db/client";
 
 /**
@@ -124,7 +125,8 @@ export function canReadAttachment(
 /**
  * Whether a user may store an attachment with the given visibility on a ticket
  * (design doc 7.2: requester uploads to own still-active ticket; staff manage any
- * in office scope; internal attachments staff-only).
+ * in office scope; internal attachments staff-only; design doc §7.1: terminal tickets
+ * Selesai/Ditutup/Dibatalkan accept no further writes — write-after-close is rejected).
  */
 export function canWriteAttachment(
   user: AuthUser | null | undefined,
@@ -137,16 +139,30 @@ export function canWriteAttachment(
 
   if (visibility === "internal") {
     // Internal attachments are staff-only (NFR-002).
-    return isStaffRole(user.role);
+    if (!isStaffRole(user.role)) {
+      return false;
+    }
   }
 
   if (isStaffRole(user.role)) {
-    // Staff may store public attachments on any ticket in their scope.
+    // Staff may store attachments on tickets in their office scope, but terminal
+    // tickets (Selesai / Ditutup / Dibatalkan) accept no further attachment writes
+    // (design doc §7.1 / PRD §8.5 — write-after-close is rejected; reopen reactivates).
+    if (ticket != null && isTerminalTicketStatus(ticket.status)) {
+      return false;
+    }
+    // Staff may store public/internal attachments on any ticket in their scope.
     return true;
   }
 
-  // Requesters may only store public attachments on their own tickets.
-  return ticket != null && ticket.requesterId === user.id;
+  // Requesters may only store public attachments on their own tickets that are not
+  // terminal (design doc §7.2 / PRD §8.5: uploader may only attach to own ticket that is
+  // still open; design doc §7.1: terminal tickets are closed/cancelled).
+  return (
+    ticket != null &&
+    ticket.requesterId === user.id &&
+    !isTerminalTicketStatus(ticket.status)
+  );
 }
 
 /**
@@ -162,6 +178,9 @@ export function canWriteAttachment(
  * - Storage key is server-generated and opaque; the user-controlled original file name is
  *   stored as metadata only.
  * - The stored record carries no public permanent link (design decision #4).
+ * - Terminal tickets (Selesai / Ditutup / Dibatalkan) reject attachment writes before any
+ *   persistence (design doc §7.1 / PRD §8.5: write-after-close is not permitted; reopen via
+ *   the recorded staff transition is the only path back to an active ticket).
  * - The per-ticket attachment limit check (COUNT) and the INSERT run inside one transaction
  *   that locks the ticket row first, so concurrent uploads for the same ticket serialize and
  *   the design limit (max 5 lampiran per tiket) cannot be exceeded (task review fix).
