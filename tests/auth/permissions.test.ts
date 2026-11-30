@@ -50,6 +50,13 @@ describe("permissions", () => {
     expect(canCreateOnBehalf(itAgent, admin)).toBe(false);
   });
 
+  it("staff cannot create a ticket on behalf of an inactive requester (fail closed, AC-010)", () => {
+    const inactiveRequester = { ...requesterA, status: "inactive" as const };
+    expect(canCreateOnBehalf(itAgent, inactiveRequester)).toBe(false);
+    expect(canCreateOnBehalf(admin, inactiveRequester)).toBe(false);
+    expect(canCreateOnBehalf(inactiveRequester, requesterA)).toBe(false);
+  });
+
   it("requester can create a ticket only for themselves", () => {
     expect(canCreateOnBehalf(requesterA, requesterA)).toBe(true);
     expect(canCreateOnBehalf(requesterA, requesterB)).toBe(false);

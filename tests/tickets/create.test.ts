@@ -156,6 +156,23 @@ describe("createTicket", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it("rejects staff creating a ticket on behalf of an inactive requester (fail closed, AC-010)", async () => {
+    const { db, query } = stubDb();
+    const inactiveRequester: AuthUser = { id: "user-requester-a", role: "requester", status: "inactive" };
+    await expect(
+      createTicket({
+        db,
+        actor: itAgent,
+        requester: inactiveRequester,
+        title: "Printer error",
+        description: "Kertas tidak masuk kereta",
+        category: "Printer",
+        urgency: "Mendesak",
+      }),
+    ).rejects.toThrow();
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it("creates a design ticket with brief fields and mandatory design deadline", async () => {
     const { db, query } = stubDb();
     const ticket = await createTicket({

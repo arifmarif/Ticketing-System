@@ -122,6 +122,9 @@ export function can(
  * - IT staff (it_agent) / admin may create a ticket on behalf of a requester.
  * - Staff cannot impersonate another staff member as the on-behalf requester: the
  *   on-behalf requester must be a requester account.
+ * - The on-behalf requester must hold an active account (AC-010 / design §7.2): inactive
+ *   accounts hold no permissions and may not receive on-behalf tickets; the check fails
+ *   closed.
  */
 export function canCreateOnBehalf(
   user: AuthUser | null | undefined,
@@ -138,6 +141,7 @@ export function canCreateOnBehalf(
     return requester.id === user.id;
   }
   // IT staff (it_agent / admin) create on behalf of a requester; impersonating a staff
-  // member as the on-behalf requester is not permitted.
-  return isStaffRole(user.role) && requester.role === "requester";
+  // member as the on-behalf requester is not permitted, and the on-behalf requester must
+  // hold an active account (AC-010 / design §7.2 — fail closed).
+  return isStaffRole(user.role) && requester.role === "requester" && requester.status === "active";
 }
