@@ -88,29 +88,14 @@ describe("comments and internal notes visibility", () => {
     it("rejects a requester adding an internal note", async () => {
       const { db, query } = stubDb();
       await expect(
-        addComment({
-          db,
-          ticketId: "IT-2026-00001",
-          author: requesterA,
-          visibility: "internal",
-          body: "Catatan internal: cek driver printer",
-          ticket: makeTicketAccess(requesterA.id),
-        }),
+        addComment("IT-2026-00001", requesterA, "internal", "Catatan internal: cek driver printer", [], db, makeTicketAccess(requesterA.id)),
       ).rejects.toThrow();
       expect(db.query).not.toHaveBeenCalled();
     });
 
     it("allows staff to add an internal note", async () => {
       const { db, query } = stubDb();
-      const comment: Comment = await addComment({
-        db,
-        ticketId: "IT-2026-00001",
-        author: itAgent,
-        visibility: "internal",
-        body: "Catatan internal: cek driver printer",
-        attachmentIds: [],
-        ticket: makeTicketAccess(requesterA.id),
-      });
+      const comment: Comment = await addComment("IT-2026-00001", itAgent, "internal", "Catatan internal: cek driver printer", [], db, makeTicketAccess(requesterA.id));
 
       expect(comment.visibility).toBe("internal");
       expect(comment.body).toBe("Catatan internal: cek driver printer");
@@ -122,14 +107,7 @@ describe("comments and internal notes visibility", () => {
 
     it("allows requester to add a public comment on own ticket", async () => {
       const { db } = stubDb();
-      const comment = await addComment({
-        db,
-        ticketId: "IT-2026-00001",
-        author: requesterA,
-        visibility: "public",
-        body: "Ini komentar publik dari pengaju",
-        ticket: makeTicketAccess(requesterA.id),
-      });
+      const comment = await addComment("IT-2026-00001", requesterA, "public", "Ini komentar publik dari pengaju", [], db, makeTicketAccess(requesterA.id));
 
       expect(comment.visibility).toBe("public");
       expect(comment.authorId).toBe(requesterA.id);
@@ -138,14 +116,7 @@ describe("comments and internal notes visibility", () => {
     it("rejects requester adding comment on another requester ticket", async () => {
       const { db } = stubDb();
       await expect(
-        addComment({
-          db,
-          ticketId: "IT-2026-00001",
-          author: requesterA,
-          visibility: "public",
-          body: "Umpama bantuan tambahan",
-          ticket: makeTicketAccess(requesterB.id),
-        }),
+        addComment("IT-2026-00001", requesterA, "public", "Umpama bantuan tambahan", [], db, makeTicketAccess(requesterB.id)),
       ).rejects.toThrow();
       expect(db.query).not.toHaveBeenCalled();
     });
@@ -153,14 +124,7 @@ describe("comments and internal notes visibility", () => {
     it("rejects inactive agent adding internal note", async () => {
       const { db } = stubDb();
       await expect(
-        addComment({
-          db,
-          ticketId: "IT-2026-00001",
-          author: inactiveAgent,
-          visibility: "internal",
-          body: "Catatan internal",
-          ticket: makeTicketAccess(requesterA.id),
-        }),
+        addComment("IT-2026-00001", inactiveAgent, "internal", "Catatan internal", [], db, makeTicketAccess(requesterA.id)),
       ).rejects.toThrow();
       expect(db.query).not.toHaveBeenCalled();
     });
@@ -168,14 +132,7 @@ describe("comments and internal notes visibility", () => {
     it("rejects comment with empty body", async () => {
       const { db } = stubDb();
       await expect(
-        addComment({
-          db,
-          ticketId: "IT-2026-00001",
-          author: itAgent,
-          visibility: "public",
-          body: "   ",
-          ticket: makeTicketAccess(requesterA.id),
-        }),
+        addComment("IT-2026-00001", itAgent, "public", "   ", [], db, makeTicketAccess(requesterA.id)),
       ).rejects.toThrow();
       expect(db.query).not.toHaveBeenCalled();
     });
