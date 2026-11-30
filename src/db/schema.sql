@@ -1,6 +1,6 @@
 -- Sistem Ticketing IT Support - database schema
 -- Source of entities: design doc §7.3 (Tiket, Aktivitas, Komentar, Lampiran, Pengguna)
--- Task 2 scope: Tiket + Aktivitas. Komentar/Lampiran/Pengguna DDL in later tasks.
+-- Task 2 scope: Tiket + Aktivitas. Task 6 adds: Komentar. Lampiran/Pengguna DDL in later tasks.
 
 CREATE TABLE IF NOT EXISTS tiket (
     id BIGSERIAL PRIMARY KEY,
@@ -51,3 +51,17 @@ CREATE TABLE IF NOT EXISTS aktivitas (
 );
 
 CREATE INDEX IF NOT EXISTS aktivitas_ticket_created_idx ON aktivitas (ticket_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS komentar (
+    id BIGSERIAL PRIMARY KEY,
+    ticket_id VARCHAR(20) NOT NULL,
+    author_id VARCHAR(120) NOT NULL,
+    body TEXT NOT NULL,
+    visibility VARCHAR(20) NOT NULL DEFAULT 'public',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    attachment_ids JSONB NOT NULL DEFAULT '[]',
+    CONSTRAINT komentar_ticket_fkey
+        FOREIGN KEY (ticket_id) REFERENCES tiket (nomor_tiket) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS komentar_ticket_created_idx ON komentar (ticket_id, created_at DESC);
