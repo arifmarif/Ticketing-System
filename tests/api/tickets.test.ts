@@ -1,0 +1,235 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import {
+  setupApiApp,
+  stopApiApp,
+  apiCall,
+  loginToken,
+  makeResolveRequester,
+  makeVerifyLogin,
+  requester,
+  requesterB,
+  itAgent,
+  type ApiAppContext,
+} from "./helpers";
+
+interface TicketRow {
+  id: number;
+  nomor_tiket: string;
+  judul: string;
+  deskripsi: string;
+  kategori: string;
+  status: string;
+  dampak: string | null;
+  urgensi_awal: string;
+  urgensi_triage: string | null;
+  prioritas: string;
+  lokasi: string | null;
+  penanggung_jawab: string | null;
+  created_by: string;
+  created_at: Date;
+  updated_at: Date;
+  first_assigned_at: Date | null;
+  resolved_at: Date | null;
+  closed_at: Date | null;
+  tenggat: Date | null;
+  cancelled_reason: string | null;
+  reopen_reason: string | null;
+  duplicate_of_ticket_id: string | null;
+  design_output_type: string | null;
+  design_purpose: string | null;
+  design_size_format: string | null;
+  design_final_text: string | null;
+  design_materials: string | null;
+  design_brief_status: string | null;
+  design_draft_version: number | null;
+}
+
+const ticketRows: TicketRow[] = [
+  {
+    id: 1,
+    nomor_tiket: "IT-2026-00001",
+    judul: "Printer error",
+    deskripsi: "Kertas tidak masuk kereta",
+    kategori: "Printer",
+    status: "Sedang dikerjakan",
+    dampak: "Laporan tidak tiba",
+    urgensi_awal: "Mendesak",
+    urgensi_triage: "Tinggi",
+    prioritas: "P1 - Kritis",
+    lokasi: null,
+    penanggung_jawab: "user-it-agent",
+    created_by: "user-requester-a",
+    created_at: new Date("2026-11-28T09:00:00Z"),
+    updated_at: new Date("2026-11-28T10:00:00Z"),
+    first_assigned_at: new Date("2026-11-28T09:30:00Z"),
+    resolved_at: null,
+    closed_at: null,
+    tenggat: null,
+    cancelled_reason: null,
+    reopen_reason: null,
+    duplicate_of_ticket_id: null,
+    design_output_type: null,
+    design_purpose: null,
+    design_size_format: null,
+    design_final_text: null,
+    design_materials: null,
+    design_brief_status: null,
+    design_draft_version: null,
+  },
+  {
+    id: 2,
+    nomor_tiket: "IT-2026-00002",
+    judul: "Gangguan jaringan di area 2",
+    deskripsi: "Wi Fi ruang meeting tidak bisa dicapai",
+    kategori: "Jaringan",
+    status: "Baru",
+    dampak: null,
+    urgensi_awal: "Normal",
+    urgensi_triage: null,
+    prioritas: "Belum ditentukan",
+    lokasi: null,
+    penanggung_jawab: null,
+    created_by: "user-requester-b",
+    created_at: new Date("2026-11-28T08:00:00Z"),
+    updated_at: new Date("2026-11-28T08:00:00Z"),
+    first_assigned_at: null,
+    resolved_at: null,
+    closed_at: null,
+    tenggat: null,
+    cancelled_reason: null,
+    reopen_reason: null,
+    duplicate_of_ticket_id: null,
+    design_output_type: null,
+    design_purpose: null,
+    design_size_format: null,
+    design_final_text: null,
+    design_materials: null,
+    design_brief_status: null,
+    design_draft_version: null,
+  },
+];
+
+function validTicketBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    title: "Printer error",
+    description: "Kertas tidak masuk kereta",
+    category: "Printer",
+    urgency: "Mendesak",
+    ...overrides,
+  };
+}
+
+describe("api tickets", () => {
+  let ctx: ApiAppContext;
+
+  beforeAll(async () => {
+    ctx = await setupApiApp({ tickets: ticketRows });
+  });
+
+  afterAll(async () => {
+    await stopApiApp(ctx.server);
+  });
+
+  describe("POST /api/tickets", () => {
+    it("creates a ticket for the authenticated requester and dispatches the ticket_created notification", async () => {
+      const createCtx = await setupApiApp({ tickets: [] });
+      try {
+        const create = await apiCall(createCtx.baseUrl, "POST", "/api/tickets", {
+          token: await loginToken(createCtx, "user-requester-a"),
+          body: validTicketBody(),
+        });
+        expect(create.status).toBe(201);
+        expect(create.body).toMatchObject({
+          ticket: {
+            nomorTiket: "IT-2026-00001",
+            status: "Baru",
+            createdBy: "user-requester-a",
+          },
+        });
+        expect(createCtx.sendEmail).toHaveBeenCalledTimes(1);
+      } finally {
+        await stopApiApp(createCtx.server);
+      }
+    });
+
+    it("returns 422 with field errors when validation fails", async () => {
+      const create = await apiCall(ctx.baseUrl, "POST", "/api/tickets", {
+        token: await loginToken(ctx, "user-requester-a"),
+        body: validTicketBody({ title: "Fix", description: "x" }),
+      });
+      expect(create.status).toBe(422);
+      expect(create.body).toMatchObject({ errors: { title: expect.any(String) } });
+    });
+  });
+
+  describe("GET /api/tickets", () => {
+    it("scopes a requester to their own tickets only", async () => {
+      const list = await apiCall(ctx.baseUrl, "GET", "/api/tickets", { token: await loginToken(ctx, "user-requester-a") });
+      expect(list.status).toBe(200);
+      const tickets = (list.body as { tickets: Array<{ nomorTiket: string }> }).tickets;
+      expect(tickets).toHaveLength(1);
+      expect(tickets[0]?.nomorTiket).toBe("IT-2026-00001");
+    });
+
+    it("lets staff search the whole office scope", async () => {
+      const list = await apiCall(ctx.baseUrl, "GET", "/api/tickets", { token: await loginToken(ctx, "user-it-agent") });
+      expect(list.status).toBe(200);
+      const tickets = (list.body as { tickets: Array<{ nomorTiket: string }> }).tickets;
+      expect(tickets).toHaveLength(2);
+    });
+  });
+
+  describe("GET /api/tickets/:id", () => {
+    it("returns the ticket detail to the owning requester", async () => {
+      const detail = await apiCall(ctx.baseUrl, "GET", "/api/tickets/IT-2026-00001", { token: await loginToken(ctx, "user-requester-a") });
+      expect(detail.status).toBe(200);
+      expect((detail.body as { ticket: { nomorTiket: string } }).ticket.nomorTiket).toBe("IT-2026-00001");
+    });
+
+    it("returns 404 for an unknown ticket", async () => {
+      const detail = await apiCall(ctx.baseUrl, "GET", "/api/tickets/IT-2099-99999", { token: await loginToken(ctx, "user-requester-a") });
+      expect(detail.status).toBe(404);
+    });
+
+    it("returns 403 for a requester reading another requester ticket", async () => {
+      const detail = await apiCall(ctx.baseUrl, "GET", "/api/tickets/IT-2026-00002", { token: await loginToken(ctx, "user-requester-a") });
+      expect(detail.status).toBe(403);
+    });
+  });
+
+  describe("POST /api/tickets/:id/transitions", () => {
+    it("allows an IT agent to transition an active ticket to resolved with the mandatory resolution note", async () => {
+      const transition = await apiCall(ctx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+        token: await loginToken(ctx, "user-it-agent"),
+        body: { to: "Selesai", context: { resolutionNote: "Toner printer diganti" } },
+      });
+      expect(transition.status).toBe(200);
+      expect((transition.body as { ticket: { status: string } }).ticket.status).toBe("Selesai");
+    });
+
+    it("rejects a transition without the mandatory resolution note", async () => {
+      const transition = await apiCall(ctx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+        token: await loginToken(ctx, "user-it-agent"),
+        body: { to: "Selesai", context: {} },
+      });
+      expect(transition.status).toBe(409);
+      expect((transition.body as { error: string }).error).toContain("Catatan hasil penyelesaian wajib diisi");
+    });
+
+    it("rejects a requester performing a status transition", async () => {
+      const transition = await apiCall(ctx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+        token: await loginToken(ctx, "user-requester-a"),
+        body: { to: "Dalam triage", context: {} },
+      });
+      expect(transition.status).toBe(403);
+    });
+
+    it("rejects an unknown target status", async () => {
+      const transition = await apiCall(ctx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+        token: await loginToken(ctx, "user-it-agent"),
+        body: { to: "Status Tidak Ada", context: {} },
+      });
+      expect(transition.status).toBe(400);
+    });
+  });
+});
