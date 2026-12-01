@@ -1,4 +1,5 @@
 import { can, isStaffRole, type AuthUser, type TicketAccess } from "../auth/permissions";
+import { isTerminalTicketStatus } from "../domain/types";
 import type { DbClient } from "../db/client";
 
 /**
@@ -38,6 +39,9 @@ export interface Comment {
  * - A requester may only add public comments, and only on their own tickets.
  * - An internal note may only be written by an active IT staff member.
  * - An empty body is rejected before anything is persisted (NFR-003: no partial/fake success).
+ * - Terminal tickets (Selesai / Ditutup / Dibatalkan) accept no further comment writes
+ *   (design doc §7.1 / PRD §8.5: write-after-close is rejected; reopen via the recorded staff
+ *   transition is the only path back to an active ticket — design §7.1).
  */
 export async function addComment(
   ticketId: string,
@@ -111,6 +115,8 @@ export function canReadComment(
  * Whether a user may add a comment with the given visibility on a ticket
  * (design doc §7.2: Petugas IT menulis komentar publik dan catatan internal; pengguna
  * membutuhkan informasi/komentar pada tiketnya; NFR-002: internal notes are IT-staff only).
+ * Design doc §7.1 / PRD §8.5: terminal tickets (Selesai / Ditutup / Dibatalkan) accept no
+ * further comment writes (write-after-close is rejected; reopen reactivates) — fail closed.
  */
 export function canWriteComment(
   user: AuthUser | null | undefined,
@@ -123,9 +129,30 @@ export function canWriteComment(
 
   if (visibility === "internal") {
     // Catatan internal hanya boleh ditulis oleh petugas IT (NFR-002 / design §7.2).
-    return isStaffRole(user.role);
+    if (!isStaffRole(user.role)) {
+      return false;
+    }
   }
 
-  // Public comments: requesters on their own tickets, staff on any ticket in scope.
-  return can(user, "comment", ticket);
+  if (isStaffRole(user.role)) {
+    // Staff may write public comments and internal notes on tickets in their office scope,
+    // but terminal tickets (Selesai / Ditutup / Dibatalkan) accept no further comment writes
+    // (design doc §7.1 / PRD §8.5 — write-after-close is rejected; reopen via the recorded
+    // staff transition is the only path back to an active ticket).
+    if (ticket != null && isTerminalTicketStatus(ticket.status)) {
+      return false;
+    }
+    // Staff may write public comments and internal notes on any ticket in scope.
+    return true;
+  }
+
+  // Requesters may only add public comments on their own tickets that are not terminal
+  // (design doc §7.2 / PRD §8.5: the requester may comment on their own still-open ticket;
+  // design doc §7.1: terminal tickets are closed/cancelled).
+  return (
+    visibility === "public" &&
+    ticket != null &&
+    ticket.requesterId === user.id &&
+    !isTerminalTicketStatus(ticket.status)
+  );
 }

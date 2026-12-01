@@ -5,6 +5,7 @@ import type { DbClient, TransactionalDbClient } from "../db/client";
 import { DEFAULT_TICKET_PRIORITY, isDesignCategory, type DesignBriefStatus, type Ticket } from "../domain/types";
 import { validateTicketInput } from "./validation";
 import type { TicketInput } from "./validation";
+import { notify, type NotifyDeps } from "../notifications/notifications";
 
 export interface CreateTicketInput extends TicketInput {
   db: TransactionalDbClient;
@@ -16,6 +17,12 @@ export interface CreateTicketInput extends TicketInput {
    * the ticket to the authenticated actor (server-derived, never client-supplied — AC-005).
    */
   requester?: AuthUser | null;
+  /**
+   * Notification fan-out collaborators for the post-persistence `ticket_created` dispatch
+   * (design doc §11.1/§11.2, PRD §9.1 step 7, FR-012). Optional so the create flow stays
+   * unit-testable; when omitted the default email channel (ops inbox, design decision #3) is used.
+   */
+  notifyDeps?: NotifyDeps;
 }
 
 /**
@@ -24,6 +31,10 @@ export interface CreateTicketInput extends TicketInput {
  * Flow: validate -> authorize (server-side, NFR-001) -> generate server-side ticket
  * number -> insert ticket row -> record `ticket_created` activity -> return Ticket,
  * all inside a single database transaction (NFR-003: no partial ticket, no false success).
+ *
+ * After the ticket row and the initial `ticket_created` activity commit successfully, the
+ * `ticket_created` notification is dispatched (design doc §11.1/§11.2, PRD §9.1 step 7, FR-012);
+ * delivery failures are recorded by `notify` (NFR-005) and never block persistence.
  *
  * Design-category handling (PRD §10.4, AC-022…AC-025):
  * - design submissions must carry the design-required brief fields and a mandatory
@@ -61,7 +72,7 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
 
   const db = input.db;
 
-  return db.withTransaction(async (tx) => {
+  const ticket = await db.withTransaction(async (tx) => {
     const nomorTiket = await generateTicketNumber(tx, new Date());
     const title = (input.title ?? "").trim();
     const description = (input.description ?? "").trim();
@@ -182,4 +193,18 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
 
     return ticket;
   });
+
+  // Design doc §11.1/§11.2 + PRD §9.1 (main workflow step 7) / FR-012: after the ticket row and
+  // the initial activity committed successfully, dispatch the `ticket_created` notification to
+  // the IT ops inbox. Runs after successful persistence (NFR-003); `notify` records delivery
+  // failures (NFR-005) and never throws, so persistence is never blocked by the email channel.
+  // Internal notes are excluded from this event by the notifications module (NFR-002 / AC-008).
+  await notify(
+    ticket,
+    "ticket_created",
+    { actorId: requesterId },
+    input.notifyDeps,
+  );
+
+  return ticket;
 }

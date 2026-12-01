@@ -3,9 +3,17 @@ import { createTicket } from "../../src/tickets/create";
 import type { AuthUser } from "../../src/auth/permissions";
 import type { DbClient, TransactionalDbClient } from "../../src/db/client";
 import type { Ticket } from "../../src/domain/types";
+import type { EmailSender } from "../../src/notifications/notifications";
 
 const requester: AuthUser = { id: "user-requester-a", role: "requester", status: "active" };
 const itAgent: AuthUser = { id: "user-it-agent", role: "it_agent", status: "active" };
+const opsEmail = "ops@example.com";
+
+function stubEmailSender(delivery: { delivered: boolean; error?: string | null } = { delivered: true }) {
+  const sendEmail = vi.fn(async () => delivery);
+  const sender = { sendEmail } as unknown as EmailSender;
+  return { sender, sendEmail };
+}
 
 function stubDb() {
   const query = vi.fn(async (_text: string, _values?: unknown[]) => ({ rows: [] }));
@@ -275,6 +283,66 @@ describe("createTicket", () => {
     const ticketInsert = calls.find(([text]) => typeof text === "string" && text.includes("INSERT INTO tiket"));
     expect(ticketInsert).toBeDefined();
     expect(String(ticketInsert?.[0])).not.toContain("UPDATE");
+  });
+
+  it("dispatches the ticket_created notification to the ops inbox after successful persistence (design §11.1/§11.2, PRD §9.1 step 7, FR-012)", async () => {
+    const { db } = stubDb();
+    const { sender, sendEmail } = stubEmailSender({ delivered: true });
+
+    const ticket = await createTicket({
+      db,
+      actor: requester,
+      title: "Printer error",
+      description: "Kertas tidak masuk kereta",
+      category: "Printer",
+      urgency: "Mendesak",
+      notifyDeps: { emailSender: sender, opsEmail },
+    });
+
+    expect(ticket.status).toBe("Baru");
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const message = vi.mocked(sendEmail).mock.calls[0]?.[0];
+    expect(message).toMatchObject({ to: opsEmail });
+    expect(message?.subject).toContain(ticket.nomorTiket);
+    // Design §11.2 / PRD §11.2 (WAJIB): notification content carries the login-required ticket link.
+    expect(message?.body).toContain(`Link tiket (memerlukan login): http://localhost:3000/tickets/${ticket.nomorTiket}`);
+  });
+
+  it("records ticket_created notification delivery failure without blocking ticket persistence (NFR-005)", async () => {
+    const { db } = stubDb();
+    const { sender, sendEmail } = stubEmailSender({ delivered: false, error: "SMTP unreachable" });
+
+    const ticket = await createTicket({
+      db,
+      actor: requester,
+      title: "Printer error",
+      description: "Kertas tidak masuk kereta",
+      category: "Printer",
+      urgency: "Mendesak",
+      notifyDeps: { emailSender: sender, opsEmail },
+    });
+
+    // The ticket data was persisted; the delivery failure did not lose it (NFR-005).
+    expect(ticket.nomorTiket).toBe("IT-2026-00001");
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not dispatch the ticket_created notification when creation fails validation before persistence (NFR-003)", async () => {
+    const { db } = stubDb();
+    const { sender, sendEmail } = stubEmailSender({ delivered: true });
+
+    await expect(
+      createTicket({
+        db,
+        actor: requester,
+        title: "Fix",
+        description: "x",
+        category: "Printer",
+        urgency: "Mendesak",
+        notifyDeps: { emailSender: sender, opsEmail },
+      }),
+    ).rejects.toThrow();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it("persists design revision inputs on the next design draft version and links the revision (AC-024)", async () => {

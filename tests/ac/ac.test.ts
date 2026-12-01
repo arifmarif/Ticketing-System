@@ -56,8 +56,8 @@ function makeTicket(overrides: Partial<Ticket> = {}): Ticket {
   };
 }
 
-function makeTicketAccess(requesterId: string, assignedAgentId: string | null = null): TicketAccess {
-  return { requesterId, assignedAgentId };
+function makeTicketAccess(requesterId: string, assignedAgentId: string | null = null, status?: TicketAccess["status"]): TicketAccess {
+  return { requesterId, assignedAgentId, status };
 }
 
 function makeContext(overrides: Partial<TransitionContext> = {}): TransitionContext {
@@ -273,6 +273,25 @@ describe("AC coverage: access control, internal notes, and inactive accounts (AC
     await expect(
       addComment("IT-2026-00001", inactiveRequester, "public", "Ini komentar dari akun nonaktif", [], db, makeTicketAccess(inactiveRequester.id)),
     ).rejects.toThrow();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("terminal tickets reject comment writes (design §7.1 / PRD §8.5: write-after-close blocked)", async () => {
+    const { db, query } = stubDb();
+
+    // Staff cannot add public comments or internal notes on a terminal ticket.
+    await expect(
+      addComment("IT-2026-00001", itAgent, "public", "Catatan setelah penutupan tiket", [], db, makeTicketAccess(requesterA.id, null, "Ditutup")),
+    ).rejects.toThrow();
+    await expect(
+      addComment("IT-2026-00001", itAgent, "internal", "Catatan internal setelah penutupan tiket", [], db, makeTicketAccess(requesterA.id, null, "Dibatalkan")),
+    ).rejects.toThrow();
+
+    // Requester cannot add public comments on their own terminal ticket.
+    await expect(
+      addComment("IT-2026-00001", requesterA, "public", "Ini komentar publik dari pengaju", [], db, makeTicketAccess(requesterA.id, null, "Selesai")),
+    ).rejects.toThrow();
+
     expect(query).not.toHaveBeenCalled();
   });
 });
