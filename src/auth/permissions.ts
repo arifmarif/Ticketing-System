@@ -1,4 +1,4 @@
-import type { TicketStatus } from "../domain/types";
+import { isTerminalTicketStatus, type TicketStatus } from "../domain/types";
 
 /**
  * Role definitions and permission rules for the ticketing app
@@ -115,6 +115,32 @@ export function can(
     default:
       return false;
   }
+}
+
+/**
+ * Whether `actor` may write a ticket update (field update / assignment, design doc §7.2:
+ * status workflow transitions remain owned by the tickets status module).
+ *
+ * - IT staff (it_agent / admin) may update tickets; requesters never hold the `update` right
+ *   (v1 decision: field updates and assignments are staff-only — design doc §7.2 / PRD §8.5).
+ * - Terminal tickets (Selesai / Ditutup / Dibatalkan) accept no further writes (design doc §7.1 /
+ *   PRD §8.5: write-after-close is blocked); reopening happens through the staff status transition
+ *   flow with a mandatory recorded reason.
+ */
+export function canWriteTicket(user: AuthUser | null | undefined, ticket?: TicketAccess | null): boolean {
+  if (user === null || user === undefined || user.status !== "active") {
+    return false;
+  }
+  if (!isStaffRole(user.role)) {
+    // Field updates and assignments are IT-staff only (design doc §7.2 / PRD §8.5).
+    return false;
+  }
+  if (ticket != null && isTerminalTicketStatus(ticket.status)) {
+    // Design doc §7.1 / PRD §8.5: write-after-close is blocked; reopen flows through the
+    // staff status transition with a mandatory recorded reason.
+    return false;
+  }
+  return true;
 }
 
 /**

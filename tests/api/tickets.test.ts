@@ -231,5 +231,141 @@ describe("api tickets", () => {
       });
       expect(transition.status).toBe(400);
     });
+
+    it("persists resolved_at when transitioning to Selesai and returns the persisted lifecycle state", async () => {
+      const resolveCtx = await setupApiApp({
+        tickets: [{ ...ticketRows[0] }],
+        now: () => new Date("2026-11-28T11:30:00Z"),
+      });
+      try {
+        const transition = await apiCall(resolveCtx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+          token: await loginToken(resolveCtx, "user-it-agent"),
+          body: { to: "Selesai", context: { resolutionNote: "Toner printer diganti" } },
+        });
+        expect(transition.status).toBe(200);
+        const ticket = (transition.body as { ticket: { status: string; resolvedAt: string | null; closedAt: string | null } }).ticket;
+        expect(ticket.status).toBe("Selesai");
+        expect(ticket.resolvedAt).toBe("2026-11-28T11:30:00.000Z");
+        expect(ticket.closedAt).toBeNull();
+      } finally {
+        await stopApiApp(resolveCtx.server);
+      }
+    });
+
+    it("persists closed_at when transitioning to Ditutup and keeps the resolution timestamp", async () => {
+      const closeCtx = await setupApiApp({
+        tickets: [{ ...ticketRows[0], status: "Selesai" }],
+        now: () => new Date("2026-11-28T12:00:00Z"),
+      });
+      try {
+        const transition = await apiCall(closeCtx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+          token: await loginToken(closeCtx, "user-it-agent"),
+          body: { to: "Ditutup", context: { resolutionNote: "Solusi diterapkan dan teruji" } },
+        });
+        expect(transition.status).toBe(200);
+        const ticket = (transition.body as { ticket: { status: string; resolvedAt: string | null; closedAt: string | null } }).ticket;
+        expect(ticket.status).toBe("Ditutup");
+        expect(ticket.resolvedAt).toBe("2026-11-28T12:00:00.000Z");
+        expect(ticket.closedAt).toBe("2026-11-28T12:00:00.000Z");
+      } finally {
+        await stopApiApp(closeCtx.server);
+      }
+    });
+
+    it("persists the cancellation reason when transitioning to Dibatalkan", async () => {
+      const transition = await apiCall(ctx.baseUrl, "POST", "/api/tickets/IT-2026-00002/transitions", {
+        token: await loginToken(ctx, "user-it-agent"),
+        body: { to: "Dibatalkan", context: { cancelReason: "Tidak relevan pada kantor" } },
+      });
+      expect(transition.status).toBe(200);
+      const ticket = (transition.body as { ticket: { status: string; cancelledReason: string | null } }).ticket;
+      expect(ticket.status).toBe("Dibatalkan");
+      expect(ticket.cancelledReason).toBe("Tidak relevan pada kantor");
+    });
+
+    it("clears resolved_at/closed_at and records the reopen reason when reopening a resolved ticket", async () => {
+      const reopenCtx = await setupApiApp({ tickets: [{ ...ticketRows[0], status: "Selesai" }] });
+      try {
+        const reopen = await apiCall(reopenCtx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+          token: await loginToken(reopenCtx, "user-it-agent"),
+          body: { to: "Sedang dikerjakan", context: { reopenReason: "Kendala masih ada setelah penyelesaian" } },
+        });
+        expect(reopen.status).toBe(200);
+        const ticket = (reopen.body as { ticket: { status: string; resolvedAt: Date | null; closedAt: Date | null; reopenReason: string | null } }).ticket;
+        expect(ticket.status).toBe("Sedang dikerjakan");
+        expect(ticket.resolvedAt).toBeNull();
+        expect(ticket.closedAt).toBeNull();
+        expect(ticket.reopenReason).toBe("Kendala masih ada setelah penyelesaian");
+      } finally {
+        await stopApiApp(reopenCtx.server);
+      }
+    });
+  });
+
+  describe("PATCH /api/tickets/:id", () => {
+    it("lets an IT agent assign a ticket through the update endpoint", async () => {
+      const update = await apiCall(ctx.baseUrl, "PATCH", "/api/tickets/IT-2026-00002", {
+        token: await loginToken(ctx, "user-it-agent"),
+        body: { assignee: "user-it-agent" },
+      });
+      expect(update.status).toBe(200);
+      expect((update.body as { ticket: { penanggungJawab: string | null } }).ticket.penanggungJawab).toBe("user-it-agent");
+      expect(ctx.query).toHaveBeenCalledWith(expect.stringContaining("UPDATE tiket"), expect.arrayContaining(["user-it-agent"]));
+    });
+
+    it("lets an IT agent update ticket fields through the update endpoint", async () => {
+      const update = await apiCall(ctx.baseUrl, "PATCH", "/api/tickets/IT-2026-00002", {
+        token: await loginToken(ctx, "user-admin"),
+        body: {
+          title: "Gangguan jaringan di area 2 diperbaiki",
+          description: "Gangguan jaringan meeting ruang sudah diperbaiki",
+          category: "Jaringan",
+          urgency: "Mendesak",
+          priority: "P1 - Kritis",
+        },
+      });
+      expect(update.status).toBe(200);
+      const ticket = (update.body as { ticket: { judul: string; prioritas: string } }).ticket;
+      expect(ticket.judul).toBe("Gangguan jaringan di area 2 diperbaiki");
+      expect(ticket.prioritas).toBe("P1 - Kritis");
+    });
+
+    it("returns 422 with field errors for an invalid update payload", async () => {
+      const update = await apiCall(ctx.baseUrl, "PATCH", "/api/tickets/IT-2026-00002", {
+        token: await loginToken(ctx, "user-it-agent"),
+        body: { title: "Fix" },
+      });
+      expect(update.status).toBe(422);
+      expect(update.body).toMatchObject({ errors: { title: expect.any(String) } });
+    });
+
+    it("returns 403 for a requester updating a ticket", async () => {
+      const update = await apiCall(ctx.baseUrl, "PATCH", "/api/tickets/IT-2026-00001", {
+        token: await loginToken(ctx, "user-requester-a"),
+        body: { title: "Permintaan baru perbaikan" },
+      });
+      expect(update.status).toBe(403);
+    });
+
+    it("returns 404 for an unknown ticket", async () => {
+      const update = await apiCall(ctx.baseUrl, "PATCH", "/api/tickets/IT-2099-99999", {
+        token: await loginToken(ctx, "user-it-agent"),
+        body: { title: "Permintaan baru perbaikan" },
+      });
+      expect(update.status).toBe(404);
+    });
+
+    it("blocks staff updates on terminal tickets (write-after-close)", async () => {
+      const terminalCtx = await setupApiApp({ tickets: [{ ...ticketRows[1], status: "Dibatalkan" }] });
+      try {
+        const update = await apiCall(terminalCtx.baseUrl, "PATCH", "/api/tickets/IT-2026-00002", {
+          token: await loginToken(terminalCtx, "user-it-agent"),
+          body: { title: "Permintaan baru perbaikan" },
+        });
+        expect(update.status).toBe(403);
+      } finally {
+        await stopApiApp(terminalCtx.server);
+      }
+    });
   });
 });

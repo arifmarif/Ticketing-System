@@ -1,13 +1,14 @@
 import { Router } from "express";
 import type { Request, Response } from "express";
-import { can, canCreateOnBehalf, isStaffRole, type TicketAccess } from "../../auth/permissions";
+import { can, canWriteTicket, canCreateOnBehalf, isStaffRole, type TicketAccess } from "../../auth/permissions";
 import { createMemorySessionStore, type SessionStore } from "../session";
 import { requireSession } from "../middleware";
 import { findTicketByNomor, findTickets, ticketFiltersFromQuery } from "../read";
 import { createTicket } from "../../tickets/create";
-import { validateTicketInput, type TicketInput } from "../../tickets/validation";
-import { validateTransition, type TransitionContext } from "../../tickets/status";
+import { validateTicketInput, validateTicketUpdate, type TicketInput, type TicketUpdateInput } from "../../tickets/validation";
+import { isReopenTransition, validateTransition, type TransitionContext } from "../../tickets/status";
 import { buildQueue } from "../../tickets/search";
+import { updateTicket } from "../../tickets/update";
 import { notify, type NotificationPayload, type TicketNotificationEvent } from "../../notifications/notifications";
 import { recordActivity } from "../../domain/activity";
 import { TICKET_STATUSES, type Ticket, type TicketStatus } from "../../domain/types";
@@ -19,6 +20,7 @@ import type { ApiAppDeps } from "../deps";
  * - `POST /api/tickets` — requester creates own ticket / staff creates on behalf of a requester.
  * - `GET /api/tickets` — search + queue ordering (staff office scope / requester own tickets).
  * - `GET /api/tickets/:id` — ticket detail with server-side authorization.
+ * - `PATCH /api/tickets/:id` — staff field updates / assignment (write-after-close blocked).
  * - `POST /api/tickets/:id/transitions` — status workflow transition (staff-only).
  */
 export function createTicketRouter(deps: ApiAppDeps = {}): Router {
@@ -190,6 +192,7 @@ export function createTicketRouter(deps: ApiAppDeps = {}): Router {
 
     const context = body.context ?? {};
     const from = ticket.status;
+    const isReopen = isReopenTransition(from, targetStatus);
     const contextReason =
       context.cancelReason ??
       context.reopenReason ??
@@ -208,6 +211,34 @@ export function createTicketRouter(deps: ApiAppDeps = {}): Router {
         await tx.query(
           `UPDATE tiket SET status = $2, penanggung_jawab = $3, first_assigned_at = COALESCE($4, first_assigned_at), updated_at = $5 WHERE nomor_tiket = $1`,
           [ticket.nomorTiket, targetStatus, assignee, now, now],
+        );
+      } else if (targetStatus === "Selesai") {
+        // Lifecycle persistence (task-11 fix): resolving stamps the resolution timestamp.
+        await tx.query(`UPDATE tiket SET status = $2, resolved_at = $3, updated_at = $4 WHERE nomor_tiket = $1`, [
+          ticket.nomorTiket,
+          targetStatus,
+          now,
+          now,
+        ]);
+      } else if (targetStatus === "Ditutup") {
+        // Lifecycle persistence (task-11 fix): closing stamps closed_at and keeps the
+        // resolution timestamp (a closed ticket is resolved by definition).
+        await tx.query(
+          `UPDATE tiket SET status = $2, resolved_at = COALESCE($3, resolved_at), closed_at = $4, updated_at = $5 WHERE nomor_tiket = $1`,
+          [ticket.nomorTiket, targetStatus, now, now, now],
+        );
+      } else if (targetStatus === "Dibatalkan") {
+        // Lifecycle persistence (task-11 fix): cancellation persists the mandatory reason.
+        await tx.query(
+          `UPDATE tiket SET status = $2, cancelled_reason = $3, updated_at = $4 WHERE nomor_tiket = $1`,
+          [ticket.nomorTiket, targetStatus, context.cancelReason ?? null, now],
+        );
+      } else if (isReopen) {
+        // Lifecycle persistence (task-11 fix): reopen clears the resolved/closed markers and
+        // records why the ticket was reactivated (design doc §7.1 / AC-016).
+        await tx.query(
+          `UPDATE tiket SET status = $2, resolved_at = NULL, closed_at = NULL, reopen_reason = $3, updated_at = $4 WHERE nomor_tiket = $1`,
+          [ticket.nomorTiket, targetStatus, context.reopenReason ?? null, now],
         );
       } else {
         await tx.query(`UPDATE tiket SET status = $2, updated_at = $3 WHERE nomor_tiket = $1`, [
@@ -242,9 +273,65 @@ export function createTicketRouter(deps: ApiAppDeps = {}): Router {
     res.status(200).json({ ticket: updatedTicket });
   }
 
+  async function handleUpdateTicket(req: Request, res: Response): Promise<void> {
+    const user = req.user;
+    if (user === undefined) {
+      res.status(401).json({ error: "Sesi tidak valid atau telah berakhir. Silakan login kembali." });
+      return;
+    }
+    if (deps.db === undefined) {
+      res.status(500).json({ error: "Database belum dikonfigurasi." });
+      return;
+    }
+
+    const ticket = await findTicketByNomor(deps.db, String(req.params.id));
+    if (ticket === null) {
+      res.status(404).json({ error: "Tiket tidak ditemukan." });
+      return;
+    }
+
+    const access = ticketAccessFrom(ticket);
+    if (!canWriteTicket(user, access)) {
+      res.status(403).json({ error: "Anda tidak memiliki izin untuk mengupdate tiket ini." });
+      return;
+    }
+
+    const body = (req.body ?? {}) as TicketUpdateInput;
+    const validation = validateTicketUpdate(body);
+    if (!validation.valid) {
+      res.status(422).json({ errors: validation.errors });
+      return;
+    }
+
+    const updatedTicket = await updateTicket({
+      db: deps.db,
+      ticket,
+      actor: user,
+      input: body,
+      now: deps.now ? deps.now() : new Date(),
+    });
+
+    if (updatedTicket.penanggungJawab !== ticket.penanggungJawab) {
+      // Assignment change (FR-013) fans out the assignment notification, mirroring the
+      // transition-to-Ditugaskan flow.
+      const event = resolveNotificationEvent("Ditugaskan");
+      const payload: NotificationPayload = {
+        actorId: user.id,
+        from: ticket.status,
+        to: updatedTicket.status,
+        reason: "Penugasan tiket melalui pembaruan tiket",
+        assignee: updatedTicket.penanggungJawab ?? null,
+      };
+      await notify(updatedTicket, event, payload, { ...(deps.notifyDeps ?? {}), emailSender: deps.emailSender });
+    }
+
+    res.status(200).json({ ticket: updatedTicket });
+  }
+
   router.get("/", requireSession(sessionStore), handleListTickets);
   router.post("/", requireSession(sessionStore), handleCreateTicket);
   router.get("/:id", requireSession(sessionStore), handleGetTicket);
+  router.patch("/:id", requireSession(sessionStore), handleUpdateTicket);
   router.post("/:id/transitions", requireSession(sessionStore), handleTransition);
 
   return router;
@@ -269,11 +356,15 @@ function buildUpdatedTicket(
     updated.closedAt = now;
     updated.resolvedAt = ticket.resolvedAt ?? now;
   }
-  if ((from === "Selesai" || from === "Ditutup") && to === "Sedang dikerjakan") {
+  if (to === "Dibatalkan") {
+    updated.cancelledReason = context.cancelReason ?? ticket.cancelledReason ?? null;
+  }
+  if (isReopenTransition(from, to)) {
     // Reopen (design doc §7.1 / AC-019): reactivation clears the resolved/closed
     // markers while the activity/audit history is preserved.
     updated.resolvedAt = null;
     updated.closedAt = null;
+    updated.reopenReason = context.reopenReason ?? ticket.reopenReason ?? null;
   }
   return updated;
 }

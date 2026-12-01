@@ -79,6 +79,14 @@ export interface TransitionResult {
   reason: string | null;
 }
 
+/**
+ * Whether the transition from `from` to `to` is a reopen (design doc §7.1 / AC-016):
+ * a terminal ticket (Selesai / Ditutup) reactivated through the recorded staff reopen flow.
+ */
+export function isReopenTransition(from: TicketStatus, to: TicketStatus): boolean {
+  return (from === "Selesai" || from === "Ditutup") && to === "Sedang dikerjakan";
+}
+
 function hasText(value: string | null | undefined): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -139,7 +147,7 @@ export function validateTransition(
     return reject("Anda tidak memiliki izin untuk melakukan transisi status.");
   }
 
-  const isReopen = (from === "Selesai" || from === "Ditutup") && to === "Sedang dikerjakan";
+  const isReopen = isReopenTransition(from, to);
   if (isReopen && !hasText(context.reopenReason)) {
     return reject("Alasan reopen wajib diisi sebelum tiket dapat dibuka kembali.");
   }

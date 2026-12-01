@@ -20,6 +20,23 @@ export const DESCRIPTION_MIN_LENGTH = 10;
  * Requester-facing ticket submission fields. All fields are optional at the
  * type level because validation decides which are required (design doc §7.4 / PRD FR-003, FR-005).
  */
+/**
+ * Partial ticket update input accepted by staff update flows (`PATCH /api/tickets/:id`).
+ * All fields are optional because the update applies only the fields present in the request
+ * (design doc §7.2 / PRD FR-013, FR-016: staff corrections and assignments).
+ */
+export interface TicketUpdateInput {
+  title?: string;
+  description?: string;
+  category?: string;
+  impact?: string | null;
+  urgency?: string;
+  priority?: string;
+  location?: string | null;
+  tenggat?: Date | string | null;
+  assignee?: string | null;
+}
+
 export interface TicketInput {
   title?: string;
   description?: string;
@@ -146,6 +163,63 @@ export function validateTicketInput(input: TicketInput): ValidationResult {
       (!Number.isInteger(designDraftVersion) || designDraftVersion < 1)
     ) {
       errors.designDraftVersion = "Nomor versi desain harus berupa bilangan bulat positif.";
+    }
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates a partial ticket update (`PATCH /api/tickets/:id`, design doc §7.2 / PRD FR-013, FR-016).
+ *
+ * - Every provided field is validated on its own (partial updates skip absent fields);
+ * - absent fields are never validated nor overwritten (no implicit defaults are injected);
+ * - nullable fields accept explicit `null` to clear the stored value;
+ * - design brief fields are intentionally out of scope for the generic update path (design
+ *   workflow approval/revision flows own those fields).
+ */
+export function validateTicketUpdate(input: TicketUpdateInput): ValidationResult {
+  const errors: Record<string, string> = {};
+  const title = (input.title ?? "").trim();
+  if (input.title !== undefined && (title.length < TITLE_MIN_LENGTH || title.length > TITLE_MAX_LENGTH)) {
+    errors.title = `Judul harus terdiri dari ${TITLE_MIN_LENGTH} sampai ${TITLE_MAX_LENGTH} karakter.`;
+  }
+
+  const description = (input.description ?? "").trim();
+  if (input.description !== undefined && description.length < DESCRIPTION_MIN_LENGTH) {
+    errors.description = `Deskripsi harus minimal ${DESCRIPTION_MIN_LENGTH} karakter.`;
+  }
+
+  if (input.category !== undefined) {
+    const category = input.category.trim();
+    if (category.length === 0 || !(TICKET_CATEGORIES as readonly string[]).includes(category)) {
+      errors.category = "Kategori tidak valid.";
+    }
+  }
+
+  if (input.urgency !== undefined && !(INITIAL_TICKET_URGENCIES as readonly string[]).includes(input.urgency)) {
+    errors.urgency = "Urgensi awal tidak valid.";
+  }
+
+  const priority = (input.priority ?? "").trim();
+  if (input.priority !== undefined && priority.length === 0) {
+    errors.priority = "Prioritas wajib diisi.";
+  }
+
+  if (input.tenggat !== undefined && input.tenggat !== null) {
+    const tenggat = new Date(input.tenggat);
+    if (Number.isNaN(tenggat.getTime())) {
+      errors.tenggat = "Tenggat desain tidak valid.";
+    }
+  }
+
+  if (input.assignee !== undefined) {
+    const assignee = (input.assignee ?? "").trim();
+    if (assignee.length > 120) {
+      errors.assignee = "Penanggung jawab terlalu panjang.";
     }
   }
 

@@ -11,7 +11,7 @@ export type { ApiAppDeps } from "./deps";
 /**
  * Creates the API router mounting all domain routes under `/api`:
  * - `/api/auth/*` — login/logout
- * - `/api/tickets`, `/api/tickets/:id`, `/api/tickets/:id/transitions`
+ * - `/api/tickets`, `/api/tickets/:id`, `/api/tickets/:id/transitions`, `/api/tickets/:id` (update/assign)
  * - `/api/tickets/:ticketId/comments`
  * - `/api/tickets/:ticketId/attachments`
  */

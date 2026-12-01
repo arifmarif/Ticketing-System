@@ -12,7 +12,8 @@ export type ActivityType =
   | "assignment"
   | "resolution"
   | "cancelled"
-  | "design_revision";
+  | "design_revision"
+  | "updated";
 
 /**
  * Field-level change values (before/after) stored as JSONB.
