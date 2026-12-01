@@ -222,9 +222,10 @@ export function createTicketRouter(deps: ApiAppDeps = {}): Router {
         ]);
       } else if (targetStatus === "Ditutup") {
         // Lifecycle persistence (task-11 fix): closing stamps closed_at and keeps the
-        // resolution timestamp (a closed ticket is resolved by definition).
+        // already-recorded resolution timestamp (COALESCE falls back to `now` only when the
+        // ticket was never resolved, so close-after-resolve cannot clobber resolved_at).
         await tx.query(
-          `UPDATE tiket SET status = $2, resolved_at = COALESCE($3, resolved_at), closed_at = $4, updated_at = $5 WHERE nomor_tiket = $1`,
+          `UPDATE tiket SET status = $2, resolved_at = COALESCE(resolved_at, $3), closed_at = $4, updated_at = $5 WHERE nomor_tiket = $1`,
           [ticket.nomorTiket, targetStatus, now, now, now],
         );
       } else if (targetStatus === "Dibatalkan") {

@@ -272,6 +272,28 @@ describe("api tickets", () => {
       }
     });
 
+    it("does not clobber the recorded resolution timestamp when closing an already-resolved ticket", async () => {
+      const closeResolvedCtx = await setupApiApp({
+        tickets: [{ ...ticketRows[0], status: "Selesai", resolved_at: new Date("2026-11-28T11:30:00Z") }],
+        now: () => new Date("2026-11-28T12:00:00Z"),
+      });
+      try {
+        const transition = await apiCall(closeResolvedCtx.baseUrl, "POST", "/api/tickets/IT-2026-00001/transitions", {
+          token: await loginToken(closeResolvedCtx, "user-it-agent"),
+          body: { to: "Ditutup", context: { resolutionNote: "Solusi diterapkan dan teruji" } },
+        });
+        expect(transition.status).toBe(200);
+        const ticket = (transition.body as { ticket: { status: string; resolvedAt: string | null; closedAt: string | null } }).ticket;
+        expect(ticket.status).toBe("Ditutup");
+        // Close-after-resolve must keep the original resolution timestamp and only stamp closed_at.
+        expect(ticket.resolvedAt).toBe("2026-11-28T11:30:00.000Z");
+        expect(ticket.closedAt).toBe("2026-11-28T12:00:00.000Z");
+        expect(closeResolvedCtx.query).toHaveBeenCalledWith(expect.stringContaining("COALESCE(resolved_at, $3)"), expect.anything());
+      } finally {
+        await stopApiApp(closeResolvedCtx.server);
+      }
+    });
+
     it("persists the cancellation reason when transitioning to Dibatalkan", async () => {
       const transition = await apiCall(ctx.baseUrl, "POST", "/api/tickets/IT-2026-00002/transitions", {
         token: await loginToken(ctx, "user-it-agent"),
