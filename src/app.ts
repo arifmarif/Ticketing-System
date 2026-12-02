@@ -13,6 +13,10 @@ export function createApp(deps: ApiAppDeps = {}) {
   app.use(express.json());
   app.use("/api", createApiRouter(deps));
 
+  app.get("/", (_req: Request, res: Response) => {
+    res.status(200).json({ status: "ok", service: "Sistem Ticketing IT Support" });
+  });
+
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ error: "Endpoint tidak ditemukan." });
   });
